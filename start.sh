@@ -38,6 +38,10 @@ RESTART_DELAY=${RESTART_DELAY:-3}
 TZ=${TZ:-Asia/Dhaka}
 export TZ
 SHOW_CLOCK=${SHOW_CLOCK:-1}
+# Adaptive bitrate ladder (1080p/720p/480p/360p) so players can switch
+# resolution up or down with the viewer's network. Set ABR=0 for a single
+# rendition at WIDTHxHEIGHT.
+ABR=${ABR:-1}
 
 FFMPEG_PID=""
 
@@ -128,13 +132,18 @@ http {
 
         location = / {
             default_type text/plain;
-            return 200 "my-iptv-channel is running\nStream: /live/stream.m3u8\n";
+            return 200 "my-iptv-channel is running\nStream: /live/master.m3u8\n";
         }
 
         location = /health {
             access_log off;
             default_type text/plain;
             return 200 "OK\n";
+        }
+
+        # Old single-rendition link keeps working.
+        location = /live/stream.m3u8 {
+            return 302 /live/master.m3u8;
         }
 
         location /live/ {
@@ -184,7 +193,7 @@ if ! "$NGINX_BIN" -c "$NGINX_CONF" -t; then
     exit 1
 fi
 "$NGINX_BIN" -c "$NGINX_CONF"
-log "serving http://0.0.0.0:$PORT/live/stream.m3u8 (${WIDTH}x${HEIGHT}, video $VIDEO_BITRATE, audio $AUDIO_BITRATE)"
+log "serving http://0.0.0.0:$PORT/live/master.m3u8 (${WIDTH}x${HEIGHT} top rendition, ABR=$ABR)"
 
 GOP=$((FPS * 4))
 LOGO_WIDTH=$((WIDTH / 8))
@@ -204,7 +213,7 @@ HEADLINE_SPEED=${HEADLINE_SPEED:-$((WIDTH / 12))}
 while true; do
     # Start each run with a clean playlist so players never see segments
     # from a previous run.
-    rm -f "$LIVE_DIR/stream.m3u8" "$LIVE_DIR"/stream_*.ts
+    rm -f "$LIVE_DIR/master.m3u8" "$LIVE_DIR/stream.m3u8" "$LIVE_DIR"/stream_*.m3u8 "$LIVE_DIR"/stream_*.ts
 
     resolve_logo
 
@@ -223,9 +232,18 @@ while true; do
     if [ -n "$FONT_FILE" ] && [ -n "$HEADLINE_TEXT" ]; then
         # Headline scrolls right to left and slides under the label box,
         # which is drawn after it so the text never crosses the label.
-        FILTER="$FILTER;[$CURRENT]drawbox=y=ih-$BANNER_HEIGHT:color=black@0.78:width=iw:height=$BANNER_HEIGHT:t=fill,drawtext=fontfile=$HEADLINE_FONT:textfile=/tmp/headline.txt:expansion=none:fontcolor=white:fontsize=$BANNER_FONTSIZE:x=$WIDTH-mod(t*$HEADLINE_SPEED\\,$WIDTH-$NEWS_LABEL_WIDTH+text_w):y=$BANNER_TEXT_Y,drawbox=y=ih-$BANNER_HEIGHT:color=0xC8102E@1:width=$NEWS_LABEL_WIDTH:height=$BANNER_HEIGHT:t=fill,drawtext=fontfile=$FONT_FILE:textfile=/tmp/news-label.txt:expansion=none:fontcolor=white:fontsize=$BANNER_FONTSIZE:x=($NEWS_LABEL_WIDTH-text_w)/2:y=$BANNER_TEXT_Y,format=yuv420p[v_out]"
+        FILTER="$FILTER;[$CURRENT]drawbox=y=ih-$BANNER_HEIGHT:color=black@0.78:width=iw:height=$BANNER_HEIGHT:t=fill,drawtext=fontfile=$HEADLINE_FONT:textfile=/tmp/headline.txt:expansion=none:fontcolor=white:fontsize=$BANNER_FONTSIZE:x=$WIDTH-mod(t*$HEADLINE_SPEED\\,$WIDTH-$NEWS_LABEL_WIDTH+text_w):y=$BANNER_TEXT_Y,drawbox=y=ih-$BANNER_HEIGHT:color=0xC8102E@1:width=$NEWS_LABEL_WIDTH:height=$BANNER_HEIGHT:t=fill,drawtext=fontfile=$FONT_FILE:textfile=/tmp/news-label.txt:expansion=none:fontcolor=white:fontsize=$BANNER_FONTSIZE:x=($NEWS_LABEL_WIDTH-text_w)/2:y=$BANNER_TEXT_Y,format=yuv420p[v_full]"
     else
-        FILTER="$FILTER;[$CURRENT]format=yuv420p[v_out]"
+        FILTER="$FILTER;[$CURRENT]format=yuv420p[v_full]"
+    fi
+
+    if [ "$ABR" = "1" ]; then
+        W720=$((WIDTH * 2 / 3 / 2 * 2));  H720=$((HEIGHT * 2 / 3 / 2 * 2))
+        W480=$((WIDTH * 4 / 9 / 2 * 2));  H480=$((HEIGHT * 4 / 9 / 2 * 2))
+        W360=$((WIDTH / 3 / 2 * 2));      H360=$((HEIGHT / 3 / 2 * 2))
+        FILTER="$FILTER;[v_full]split=4[v0_in][v1_in][v2_in][v3_in]"
+        FILTER="$FILTER;[v0_in]scale=$WIDTH:$HEIGHT[v0];[v1_in]scale=$W720:$H720[v1]"
+        FILTER="$FILTER;[v2_in]scale=$W480:$H480[v2];[v3_in]scale=$W360:$H360[v3]"
     fi
 
     set -- -nostdin -hide_banner -loglevel info \
@@ -235,19 +253,45 @@ while true; do
     if [ -n "$LOGO_FILE" ]; then
         set -- "$@" -loop 1 -framerate 1 -i "$LOGO_FILE"
     fi
-    set -- "$@" \
-        -filter_complex "$FILTER" \
-        -map "[v_out]" -map "0:a?" \
-        -c:v libx264 -preset ultrafast -tune zerolatency \
-        -b:v "$VIDEO_BITRATE" -maxrate "$VIDEO_BITRATE" -bufsize "$BUFSIZE" \
-        -g "$GOP" -keyint_min "$GOP" -sc_threshold 0 \
-        -threads "$THREADS" \
-        -c:a aac -b:a "$AUDIO_BITRATE" -ar 44100 -ac 2 \
-        -avoid_negative_ts make_zero \
-        -f hls -hls_time 4 -hls_list_size 5 \
-        -hls_flags delete_segments+independent_segments \
-        -hls_segment_filename "$LIVE_DIR/stream_%05d.ts" \
-        "$LIVE_DIR/stream.m3u8"
+    set -- "$@" -filter_complex "$FILTER"
+    if [ "$ABR" = "1" ]; then
+        # One encode per rendition, keyframes aligned across all of them so
+        # players can switch resolution cleanly at segment boundaries.
+        # Viewers join at the live edge - the playlist only holds the last
+        # few segments, never the start of the programme.
+        set -- "$@" \
+            -map "[v0]" -map "0:a?" -map "[v1]" -map "0:a?" \
+            -map "[v2]" -map "0:a?" -map "[v3]" -map "0:a?" \
+            -c:v libx264 -preset ultrafast -tune zerolatency \
+            -b:v:0 "$VIDEO_BITRATE" -maxrate:v:0 "$VIDEO_BITRATE" -bufsize:v:0 "$BUFSIZE" \
+            -b:v:1 1500k -maxrate:v:1 1500k -bufsize:v:1 3000k \
+            -b:v:2 800k -maxrate:v:2 800k -bufsize:v:2 1600k \
+            -b:v:3 450k -maxrate:v:3 450k -bufsize:v:3 900k \
+            -g "$GOP" -keyint_min "$GOP" -sc_threshold 0 \
+            -threads "$THREADS" \
+            -c:a aac -b:a:0 "$AUDIO_BITRATE" -b:a:1 96k -b:a:2 64k -b:a:3 64k \
+            -ar 44100 -ac 2 \
+            -avoid_negative_ts make_zero \
+            -f hls -hls_time 4 -hls_list_size 6 \
+            -hls_flags delete_segments+independent_segments \
+            -hls_segment_filename "$LIVE_DIR/stream_%v_%05d.ts" \
+            -master_pl_name master.m3u8 \
+            -var_stream_map "v:0,a:0,name:1080p v:1,a:1,name:720p v:2,a:2,name:480p v:3,a:3,name:360p" \
+            "$LIVE_DIR/stream_%v.m3u8"
+    else
+        set -- "$@" \
+            -map "[v_full]" -map "0:a?" \
+            -c:v libx264 -preset ultrafast -tune zerolatency \
+            -b:v "$VIDEO_BITRATE" -maxrate "$VIDEO_BITRATE" -bufsize "$BUFSIZE" \
+            -g "$GOP" -keyint_min "$GOP" -sc_threshold 0 \
+            -threads "$THREADS" \
+            -c:a aac -b:a "$AUDIO_BITRATE" -ar 44100 -ac 2 \
+            -avoid_negative_ts make_zero \
+            -f hls -hls_time 4 -hls_list_size 6 \
+            -hls_flags delete_segments+independent_segments \
+            -hls_segment_filename "$LIVE_DIR/stream_%05d.ts" \
+            "$LIVE_DIR/master.m3u8"
+    fi
 
     ffmpeg "$@" &
     FFMPEG_PID=$!

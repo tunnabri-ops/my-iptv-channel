@@ -35,6 +35,6 @@ EXPOSE 8080
 
 # Healthy only when Nginx answers AND a stream playlist actually exists.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-    CMD wget -q -O /dev/null "http://127.0.0.1:${PORT}/health" && test -s /app/live/stream.m3u8
+    CMD wget -q -O /dev/null "http://127.0.0.1:${PORT}/health" && test -s /app/live/master.m3u8
 
 CMD ["/app/start.sh"]

@@ -33,14 +33,14 @@ docker run -d --name my-iptv-channel --restart unless-stopped \
 Then play the channel:
 
 ```
-http://YOUR-SERVER:8080/live/stream.m3u8
+http://YOUR-SERVER:8080/live/master.m3u8
 ```
 
 For example, in VLC: **Media → Open Network Stream**, paste the URL above.
 From a terminal:
 
 ```bash
-ffplay http://localhost:8080/live/stream.m3u8
+ffplay http://localhost:8080/live/master.m3u8
 ```
 
 Check that the server is up:
@@ -85,6 +85,7 @@ Everything is configured with environment variables:
 | `THREADS`       | `2`      | Encoder threads; raise on bigger servers     |
 | `TZ`            | `Asia/Dhaka` | Timezone for the on-screen clock          |
 | `SHOW_CLOCK`    | `1`      | Set to `0` to hide the date/time overlay     |
+| `ABR`           | `1`      | Adaptive ladder 1080p/720p/480p/360p; `0` = single rendition |
 | `LOGO_URL`      | see below | Logo image URL; set to empty for no logo    |
 
 Sources keep their original aspect ratio - they are scaled to fit the output
@@ -126,6 +127,19 @@ Run exactly **one instance** and keep autoscaling off: the HLS segments live
 on the instance's local disk, so multiple instances would each encode their
 own stream and players would get inconsistent playlists.
 
+## Adaptive quality and live join
+
+The stream is published as an adaptive (ABR) HLS ladder - 1080p, 720p, 480p
+and 360p in one `master.m3u8`. Players pick the rendition that fits the
+viewer's network and switch up or down automatically when conditions change,
+instead of buffering. Keyframes are aligned across renditions so switching
+is clean.
+
+It is a live channel, not a video file: the playlist only holds the last few
+segments, so anyone who opens the stream joins at the live point, never from
+the beginning. The old `/live/stream.m3u8` link redirects to the master
+playlist.
+
 ## Reliability
 
 - **Auto-restart:** if FFmpeg exits (a source drops, the network hiccups),
@@ -144,7 +158,7 @@ own stream and players would get inconsistent playlists.
 playlist.txt ──► FFmpeg (loop, scale/pad, logo + banner, x264/AAC)
                       │
                       ▼
-              /app/live/stream.m3u8 + .ts segments
+              /app/live/master.m3u8 + rendition playlists + .ts segments
                       │
                       ▼
               Nginx on port 8080 ──► players
