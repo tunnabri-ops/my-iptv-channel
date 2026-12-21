@@ -7,7 +7,8 @@ services:
       - "8080:8080"
     environment:
       # Uncomment and edit to customise the channel.
-      # BANNER_TEXT: "Welcome to my TV channel - live 24/7 "
+      # HEADLINE_TEXT: "আজকের খবর: সারাদেশের সর্বশেষ সংবাদ"
+      # NEWS_LABEL: "BD NEWS"
       # LOGO_URL: "https://example.com/logo.png"
       # Smaller output for weak servers (default is 1920x1080):
       # WIDTH: "1280"

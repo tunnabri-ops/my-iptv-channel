@@ -1,7 +1,8 @@
 #!/bin/sh
 # my-iptv-channel: loop the sources in playlist.txt into one 24/7 HLS channel.
 #
-# FFmpeg re-encodes the sources (logo + scrolling banner overlaid) and Nginx
+# FFmpeg re-encodes the sources (channel logo + static news banner
+# overlaid) and Nginx
 # serves the result at /live/stream.m3u8. If FFmpeg exits for any reason -
 # a dropped source, a network hiccup - it is restarted automatically, so the
 # channel comes back on its own instead of the container dying.
@@ -21,10 +22,15 @@ AUDIO_BITRATE=${AUDIO_BITRATE:-128k}
 BUFSIZE=${BUFSIZE:-5000k}
 # 0 = let FFmpeg use all available CPU cores.
 THREADS=${THREADS:-0}
-BANNER_TEXT=${BANNER_TEXT:-Welcome to my tv channel, max tv 24/7, any req just now added your req tnx ji }
-# Set LOGO_URL to an empty value to run without a logo, or mount your own
-# logo.png / logo.jpg into the app directory.
-LOGO_URL=${LOGO_URL-https://image.winudf.com/v2/image1/Y29tLm1heHR2Lm1heHR2aXB0dmJveF9zY3JlZW5fN18xNTUzNDQzMTczXzA0NQ/screen-7.jpg?fakeurl=1&type=.jpg}
+# Static news banner at the bottom of the screen: a red label on the left
+# and a headline that stays in one place, like a TV news channel.
+# BANNER_TEXT is still honoured as an alias for HEADLINE_TEXT.
+NEWS_LABEL=${NEWS_LABEL:-BD NEWS}
+HEADLINE_TEXT=${HEADLINE_TEXT:-${BANNER_TEXT:-আজকের খবর: সারাদেশের সর্বশেষ সংবাদ}}
+# The bundled logo.png is used by default. Set LOGO_URL to fetch a different
+# logo at startup, or mount your own logo.png / logo.jpg into the app
+# directory to override both.
+LOGO_URL=${LOGO_URL:-}
 LOGO_FILE=${LOGO_FILE:-}
 RESTART_DELAY=${RESTART_DELAY:-3}
 
@@ -83,6 +89,12 @@ find_font() {
         fi
     done
     find /usr/share/fonts -name 'DejaVuSans-Bold.ttf' 2>/dev/null | head -n 1
+}
+
+find_bengali_font() {
+    find /usr/share/fonts \( -iname 'NotoSansBengali-Bold.ttf' \
+        -o -iname 'NotoSerifBengali-Bold.ttf' \
+        -o -iname '*Bengali*Bold.ttf' \) 2>/dev/null | head -n 1
 }
 
 # --- nginx ------------------------------------------------------------------
@@ -151,8 +163,12 @@ if [ ! -s "$PLAYLIST" ]; then
 fi
 
 mkdir -p "$LIVE_DIR"
-printf '%s' "$BANNER_TEXT" > /tmp/banner.txt
+printf '%s' "$NEWS_LABEL" > /tmp/news-label.txt
+printf '%s' "$HEADLINE_TEXT" > /tmp/headline.txt
 FONT_FILE=$(find_font)
+# Prefer a Bengali font for the headline; fall back to the banner font.
+HEADLINE_FONT=$(find_bengali_font)
+[ -z "$HEADLINE_FONT" ] && HEADLINE_FONT=$FONT_FILE
 if [ -z "$FONT_FILE" ]; then
     log "banner font not found, streaming without a banner"
 fi
@@ -166,13 +182,14 @@ fi
 log "serving http://0.0.0.0:$PORT/live/stream.m3u8 (${WIDTH}x${HEIGHT}, video $VIDEO_BITRATE, audio $AUDIO_BITRATE)"
 
 GOP=$((FPS * 4))
-LOGO_WIDTH=$((WIDTH / 12))
+LOGO_WIDTH=$((WIDTH / 8))
 LOGO_MARGIN=$((WIDTH / 128))
 [ "$LOGO_MARGIN" -lt 5 ] && LOGO_MARGIN=5
 BANNER_HEIGHT=$((HEIGHT / 13))
 BANNER_FONTSIZE=$((HEIGHT / 25))
 BANNER_TEXT_Y=$((HEIGHT - BANNER_HEIGHT + (BANNER_HEIGHT - BANNER_FONTSIZE) / 2))
-BANNER_SPEED=$((WIDTH / 9))
+NEWS_LABEL_WIDTH=$((WIDTH / 7))
+HEADLINE_X=$((NEWS_LABEL_WIDTH + WIDTH / 80))
 
 while true; do
     # Start each run with a clean playlist so players never see segments
@@ -185,11 +202,11 @@ while true; do
     FILTER="[0:v]scale=$WIDTH:$HEIGHT:force_original_aspect_ratio=decrease,pad=$WIDTH:$HEIGHT:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=$FPS[base]"
     CURRENT=base
     if [ -n "$LOGO_FILE" ]; then
-        FILTER="$FILTER;[1:v]scale=$LOGO_WIDTH:-1[logo];[$CURRENT][logo]overlay=W-w-$LOGO_MARGIN:$LOGO_MARGIN[with_logo]"
+        FILTER="$FILTER;[1:v]scale=$LOGO_WIDTH:-1,format=rgba[logo];[$CURRENT][logo]overlay=W-w-$LOGO_MARGIN:$LOGO_MARGIN[with_logo]"
         CURRENT=with_logo
     fi
-    if [ -n "$FONT_FILE" ] && [ -n "$BANNER_TEXT" ]; then
-        FILTER="$FILTER;[$CURRENT]drawbox=y=ih-$BANNER_HEIGHT:color=black@0.6:width=iw:height=$BANNER_HEIGHT:t=fill,drawtext=fontfile=$FONT_FILE:textfile=/tmp/banner.txt:expansion=none:fontcolor=yellow:fontsize=$BANNER_FONTSIZE:x=w-mod(t*$BANNER_SPEED\\,w+text_w):y=$BANNER_TEXT_Y,format=yuv420p[v_out]"
+    if [ -n "$FONT_FILE" ] && [ -n "$HEADLINE_TEXT" ]; then
+        FILTER="$FILTER;[$CURRENT]drawbox=y=ih-$BANNER_HEIGHT:color=black@0.78:width=iw:height=$BANNER_HEIGHT:t=fill,drawbox=y=ih-$BANNER_HEIGHT:color=0xC8102E@1:width=$NEWS_LABEL_WIDTH:height=$BANNER_HEIGHT:t=fill,drawtext=fontfile=$FONT_FILE:textfile=/tmp/news-label.txt:expansion=none:fontcolor=white:fontsize=$BANNER_FONTSIZE:x=($NEWS_LABEL_WIDTH-text_w)/2:y=$BANNER_TEXT_Y,drawtext=fontfile=$HEADLINE_FONT:textfile=/tmp/headline.txt:expansion=none:fontcolor=white:fontsize=$BANNER_FONTSIZE:x=$HEADLINE_X:y=$BANNER_TEXT_Y,format=yuv420p[v_out]"
     else
         FILTER="$FILTER;[$CURRENT]format=yuv420p[v_out]"
     fi

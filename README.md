@@ -2,8 +2,9 @@
 
 Turn a list of video sources into your own personal 24/7 TV channel.
 
-FFmpeg loops the sources in `playlist.txt`, overlays a logo and a scrolling
-banner, and re-encodes everything into one live HLS stream. Nginx serves the
+FFmpeg loops the sources in `playlist.txt`, overlays the channel logo and
+a static BD NEWS headline banner, and re-encodes everything into one live
+HLS stream. Nginx serves the
 stream, so any IPTV player, VLC, or web player that supports HLS can play it.
 
 The default output is 1080p (1920x1080 at 30 fps, 2500k video, 128k audio).
@@ -79,7 +80,8 @@ Everything is configured with environment variables:
 | `FPS`           | `30`     | Output frame rate                            |
 | `VIDEO_BITRATE` | `2500k`  | Video bitrate                                |
 | `AUDIO_BITRATE` | `128k`   | Audio bitrate                                |
-| `BANNER_TEXT`   | see below | Scrolling text at the bottom of the screen  |
+| `NEWS_LABEL`    | `BD NEWS` | Red label on the left of the news banner   |
+| `HEADLINE_TEXT` | see below | Static headline next to the label (Bengali OK) |
 | `LOGO_URL`      | see below | Logo image URL; set to empty for no logo    |
 
 Sources keep their original aspect ratio - they are scaled to fit the output
@@ -91,19 +93,22 @@ Example with a smaller picture (for a weak server) and a custom banner:
 docker run -d --name my-iptv-channel --restart unless-stopped \
   -p 8080:8080 \
   -e WIDTH=1280 -e HEIGHT=720 -e VIDEO_BITRATE=1500k -e BUFSIZE=3000k \
-  -e BANNER_TEXT="Welcome to my channel - live 24/7 " \
+  -e HEADLINE_TEXT="আজকের খবর: সারাদেশের সর্বশেষ সংবাদ" \
   my-iptv-channel
 ```
 
-The logo and banner scale automatically with the output size.
+The logo and banner scale automatically with the output size. The
+headline stays in one place like a TV news channel - it does not scroll.
+Keep it short enough to fit the screen width.
 
 ### Logo
 
-Three ways to set the channel logo, in order of priority:
+The bundled `logo.png` (transparent background) is shown in the top-right
+corner by default. To use a different logo, in order of priority:
 
-1. Mount your own file: `-v ./logo.png:/app/logo.png:ro`
-2. Point `LOGO_URL` at an image URL.
-3. Set `LOGO_URL=` (empty) to run without a logo.
+1. Mount your own file over it: `-v ./my-logo.png:/app/logo.png:ro`
+2. Replace `logo.png` in the repository and rebuild.
+3. Point `LOGO_URL` at an image URL (used only when no logo file exists).
 
 If the logo cannot be downloaded or is not a valid image, the channel still
 starts - it just runs without the overlay.
