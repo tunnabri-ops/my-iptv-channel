@@ -1,17 +1,36 @@
-FROM alpine:latest
+FROM alpine:3.22
 
-# FFmpeg, Nginx, ফন্ট এবং লোগো ডাউনলোডের জন্য প্রয়োজনীয় প্যাকেজ
-RUN apk update && apk add --no-cache ffmpeg nginx ttf-dejavu fontconfig freetype wget ca-certificates
+LABEL org.opencontainers.image.title="my-iptv-channel" \
+      org.opencontainers.image.description="Turn a list of video sources into a personal 24/7 TV channel (HLS)"
+
+# FFmpeg does the streaming, Nginx serves it, DejaVu renders the banner text.
+RUN apk add --no-cache \
+        ffmpeg \
+        nginx \
+        font-dejavu \
+        fontconfig \
+        freetype \
+        wget \
+        ca-certificates
 
 WORKDIR /app
 
-# রিপোজিটরির সব স্ক্রিপ্ট কনটেইনারে কপি
-COPY . /app
-RUN chmod +x /app/start.sh
+COPY start.sh playlist.txt ./
+RUN chmod +x /app/start.sh && mkdir -p /app/live
 
-# Nginx সরাসরি /app/live ডিরেক্টরি পরিবেশন করার কনফিগারেশন
-RUN echo 'events {} http { server { listen 8080; location /live/ { root /app; add_header Access-Control-Allow-Origin *; types { application/vnd.apple.mpegurl m3u8; video/mp2t ts; } } location /health { return 200 "OK"; } } }' > /etc/nginx/nginx.conf
+ENV PORT=8080 \
+    WIDTH=1920 \
+    HEIGHT=1080 \
+    FPS=30 \
+    VIDEO_BITRATE=2500k \
+    AUDIO_BITRATE=128k \
+    BUFSIZE=5000k \
+    THREADS=0
 
 EXPOSE 8080
+
+# Healthy only when Nginx answers AND a stream playlist actually exists.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD-SHELL wget -q -O /dev/null "http://127.0.0.1:${PORT}/health" && test -s /app/live/stream.m3u8
 
 CMD ["/app/start.sh"]

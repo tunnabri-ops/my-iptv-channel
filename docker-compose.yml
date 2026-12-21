@@ -1,0 +1,23 @@
+services:
+  channel:
+    build: .
+    container_name: my-iptv-channel
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      # Uncomment and edit to customise the channel.
+      # BANNER_TEXT: "Welcome to my TV channel - live 24/7 "
+      # LOGO_URL: "https://example.com/logo.png"
+      # Smaller output for weak servers (default is 1920x1080):
+      # WIDTH: "1280"
+      # HEIGHT: "720"
+      # VIDEO_BITRATE: "1500k"
+      # AUDIO_BITRATE: "96k"
+      PORT: "8080"
+    volumes:
+      # Edit playlist.txt on the host, then restart the container -
+      # no image rebuild needed.
+      - ./playlist.txt:/app/playlist.txt:ro
+      # Optional: use your own logo file instead of LOGO_URL.
+      # - ./logo.png:/app/logo.png:ro
