@@ -80,8 +80,11 @@ Everything is configured with environment variables:
 | `FPS`           | `30`     | Output frame rate                            |
 | `VIDEO_BITRATE` | `2500k`  | Video bitrate                                |
 | `AUDIO_BITRATE` | `128k`   | Audio bitrate                                |
-| `NEWS_LABEL`    | `BD NEWS` | Red label on the left of the news banner   |
-| `HEADLINE_TEXT` | see below | Scrolling headline next to the label (Bengali OK) |
+| `NEWS_LABEL`    | `ZIBO TV` | Red label on the left of the news banner   |
+| `HEADLINE_TEXT` | see below | Static headline, shown until the feed loads |
+| `HEADLINE_FEED_URL` | (empty) | RSS feed URL for live ticker headlines; empty = static text |
+| `HEADLINE_REFRESH` | `600` | Seconds between headline feed fetches |
+| `HEADLINE_COUNT` | `10` | Stories joined into the ticker line |
 | `THREADS`       | `2`      | Encoder threads; raise on bigger servers     |
 | `TZ`            | `Asia/Dhaka` | Timezone for the on-screen clock          |
 | `SHOW_CLOCK`    | `1`      | Set to `0` to hide the time-logo overlay     |
@@ -97,7 +100,7 @@ Example with a smaller picture (for a weak server) and a custom banner:
 docker run -d --name my-iptv-channel --restart unless-stopped \
   -p 8080:8080 \
   -e WIDTH=1280 -e HEIGHT=720 -e VIDEO_BITRATE=1500k -e BUFSIZE=3000k \
-  -e HEADLINE_TEXT="আজকের খবর: সারাদেশের সর্বশেষ সংবাদ" \
+  -e HEADLINE_TEXT="Welcome to ZIBO TV" \
   my-iptv-channel
 ```
 

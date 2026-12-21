@@ -13,12 +13,13 @@ RUN apk add --no-cache \
         fontconfig \
         freetype \
         wget \
+        curl \
         ca-certificates \
         tzdata
 
 WORKDIR /app
 
-COPY start.sh playlist.txt logo.png clock-logo.png clock-font.ttf ./
+COPY start.sh playlist.txt logo.png clock-logo.png clock-font.ttf headline-font.ttf ./
 RUN chmod +x /app/start.sh && mkdir -p /app/live
 
 ENV TZ=Asia/Dhaka \

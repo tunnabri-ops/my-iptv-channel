@@ -26,12 +26,13 @@ THREADS=${THREADS:-2}
 # News ticker at the bottom of the screen: a red label fixed on the left
 # and a headline scrolling right to left, like a TV news channel.
 # BANNER_TEXT is still honoured as an alias for HEADLINE_TEXT.
-NEWS_LABEL=${NEWS_LABEL:-BD NEWS}
-HEADLINE_TEXT=${HEADLINE_TEXT:-${BANNER_TEXT:-আজকের খবর: সারাদেশের সর্বশেষ সংবাদ}}
-# Live headlines from an RSS news feed, refreshed in the background and
-# scrolled in the ticker. Set HEADLINE_FEED_URL empty to use the static
-# HEADLINE_TEXT instead.
-HEADLINE_FEED_URL=${HEADLINE_FEED_URL-https://www.risingbd.com/rss/rss.xml}
+NEWS_LABEL=${NEWS_LABEL:-ZIBO TV}
+HEADLINE_TEXT=${HEADLINE_TEXT:-${BANNER_TEXT:-Welcome to ZIBO TV | Zibo Play BD-তে আপনার টিভি চ্যানেল যুক্ত করতে, চ্যানেল ফিড ও পার্টনারশিপের জন্য যোগাযোগ করুন। Helpline: 01824124255 | www.ziboplay.co}}
+# Optional live headlines from an RSS news feed, refreshed in the
+# background and scrolled in the ticker. Empty (the default) scrolls the
+# static HEADLINE_TEXT; set it to an RSS URL, e.g.
+# https://www.risingbd.com/rss/rss.xml, for live news headlines.
+HEADLINE_FEED_URL=${HEADLINE_FEED_URL-}
 HEADLINE_REFRESH=${HEADLINE_REFRESH:-600}
 HEADLINE_COUNT=${HEADLINE_COUNT:-10}
 # The bundled logo.png is used by default. Set LOGO_URL to fetch a different
@@ -173,7 +174,7 @@ EOF
 # Pull the newest item titles out of an RSS feed and join them into one
 # ticker line. A failed fetch keeps whatever headline is already showing.
 fetch_headlines() {
-    titles=$(wget -T 15 -qO- "$HEADLINE_FEED_URL" 2>/dev/null |
+    titles=$(curl -fsSL -m 15 -A "Mozilla/5.0 (compatible; my-iptv-channel)" "$HEADLINE_FEED_URL" 2>/tmp/feed-error.log |
         tr '\n' ' ' |
         sed 's/<item>/\n<item>/g' |
         grep '<item>' |
@@ -191,7 +192,7 @@ fetch_headlines() {
             mv /tmp/headline.txt.tmp /tmp/headline.txt
         log "headline feed updated ($HEADLINE_COUNT stories)"
     else
-        log "headline feed fetch failed, keeping current headline"
+        log "headline feed fetch failed, keeping current headline: $(head -c 200 /tmp/feed-error.log 2>/dev/null)"
     fi
 }
 
@@ -231,7 +232,11 @@ if [ -n "$HEADLINE_FEED_URL" ]; then
 fi
 FONT_FILE=$(find_font)
 # Prefer a Bengali font for the headline; fall back to the banner font.
-HEADLINE_FONT=$(find_bengali_font)
+# Bundled merged Latin+Bengali font: the stock Bengali font has no Latin
+# glyphs, so mixed headlines would render as boxes.
+HEADLINE_FONT=""
+[ -s "$APP_DIR/headline-font.ttf" ] && HEADLINE_FONT="$APP_DIR/headline-font.ttf"
+[ -z "$HEADLINE_FONT" ] && HEADLINE_FONT=$(find_bengali_font)
 [ -z "$HEADLINE_FONT" ] && HEADLINE_FONT=$FONT_FILE
 if [ -z "$FONT_FILE" ]; then
     log "banner font not found, streaming without a banner"
@@ -288,7 +293,7 @@ while true; do
     if [ -n "$FONT_FILE" ] && [ -n "$HEADLINE_TEXT" ]; then
         # Headline scrolls right to left and slides under the label box,
         # which is drawn after it so the text never crosses the label.
-        FILTER="$FILTER;[$CURRENT]drawbox=y=ih-$BANNER_HEIGHT:color=black@0.78:width=iw:height=$BANNER_HEIGHT:t=fill,drawtext=fontfile=$HEADLINE_FONT:textfile=/tmp/headline.txt:reload=1:expansion=none:fontcolor=white:fontsize=$BANNER_FONTSIZE:x=$WIDTH-mod(t*$HEADLINE_SPEED\\,$WIDTH-$NEWS_LABEL_WIDTH+text_w):y=$BANNER_TEXT_Y,drawbox=y=ih-$BANNER_HEIGHT:color=0xC8102E@1:width=$NEWS_LABEL_WIDTH:height=$BANNER_HEIGHT:t=fill,drawtext=fontfile=$FONT_FILE:textfile=/tmp/news-label.txt:expansion=none:fontcolor=white:fontsize=$BANNER_FONTSIZE:x=($NEWS_LABEL_WIDTH-text_w)/2:y=$BANNER_TEXT_Y,format=yuv420p[v_full]"
+        FILTER="$FILTER;[$CURRENT]drawbox=y=ih-$BANNER_HEIGHT:color=black@0.78:width=iw:height=$BANNER_HEIGHT:t=fill,drawtext=fontfile=$HEADLINE_FONT:textfile=/tmp/headline.txt:reload=1:expansion=none:text_shaping=1:fontcolor=white:fontsize=$BANNER_FONTSIZE:x=$WIDTH-mod(t*$HEADLINE_SPEED\\,$WIDTH-$NEWS_LABEL_WIDTH+text_w):y=$BANNER_TEXT_Y,drawbox=y=ih-$BANNER_HEIGHT:color=0xC8102E@1:width=$NEWS_LABEL_WIDTH:height=$BANNER_HEIGHT:t=fill,drawtext=fontfile=$FONT_FILE:textfile=/tmp/news-label.txt:expansion=none:fontcolor=white:fontsize=$BANNER_FONTSIZE:x=($NEWS_LABEL_WIDTH-text_w)/2:y=$BANNER_TEXT_Y,format=yuv420p[v_full]"
     else
         FILTER="$FILTER;[$CURRENT]format=yuv420p[v_full]"
     fi
