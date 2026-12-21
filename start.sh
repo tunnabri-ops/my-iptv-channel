@@ -307,6 +307,14 @@ while true; do
             "$HEADLINE_FONT" "$BANNER_FONTSIZE" "$BANNER_HEIGHT" \
             /tmp/ticker-strip.png 2>/dev/null)
         case "$TICKER_W" in ''|*[!0-9]*) TICKER_W="" ;; esac
+        # Pre-rendered strip for the default headline, used when this
+        # image's Pillow has no libraqm to shape Bengali text.
+        if [ -z "$TICKER_W" ] && [ -s "$APP_DIR/ticker-strip.png" ] &&
+           [ "$(cat /tmp/headline.txt)" = "$HEADLINE_TEXT" ] &&
+           [ "$WIDTH" = "1920" ] && [ "$HEIGHT" = "1080" ]; then
+            cp "$APP_DIR/ticker-strip.png" /tmp/ticker-strip.png
+            TICKER_W=3748
+        fi
     fi
     if [ -n "$TICKER_W" ]; then
         if [ -n "$CLOCK_IDX" ]; then TICKER_IDX=2; else TICKER_IDX=1; fi

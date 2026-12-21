@@ -15,14 +15,17 @@ RUN apk add --no-cache \
         wget \
         curl \
         python3 \
-        py3-pillow \
-        libraqm \
+        py3-pip \
         ca-certificates \
         tzdata
 
+# The Pillow wheel bundles libraqm for Bengali text shaping; Alpine's
+# py3-pillow package is built without it.
+RUN pip install --no-cache-dir --break-system-packages pillow
+
 WORKDIR /app
 
-COPY start.sh playlist.txt logo.png clock-logo.png clock-font.ttf headline-font.ttf make_ticker.py ./
+COPY start.sh playlist.txt logo.png clock-logo.png clock-font.ttf headline-font.ttf make_ticker.py ticker-strip.png ./
 RUN chmod +x /app/start.sh && mkdir -p /app/live
 
 ENV TZ=Asia/Dhaka \

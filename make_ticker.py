@@ -11,12 +11,15 @@ Prints the strip width in pixels.
 
 import sys
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, features
 
 GAP = 160  # blank pixels after the text before it repeats
 
 
 def main() -> int:
+    if not features.check("raqm"):
+        print("libraqm unavailable, cannot shape text", file=sys.stderr)
+        return 2
     text_file, font_file, font_size, height, out_file = sys.argv[1:6]
     with open(text_file, encoding="utf-8") as fh:
         text = fh.read().strip()
