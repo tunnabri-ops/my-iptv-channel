@@ -1,1 +1,1 @@
-file 'https://empty-forest-b708.allottflix-officials.workers.dev/'
+file 'https://flixhub.net/stream/movie/aaram'
