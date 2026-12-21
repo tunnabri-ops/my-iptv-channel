@@ -34,6 +34,10 @@ HEADLINE_TEXT=${HEADLINE_TEXT:-${BANNER_TEXT:-আজকের খবর: সা�
 LOGO_URL=${LOGO_URL:-}
 LOGO_FILE=${LOGO_FILE:-}
 RESTART_DELAY=${RESTART_DELAY:-3}
+# On-screen clock timezone (needs the tzdata package in the image).
+TZ=${TZ:-Asia/Dhaka}
+export TZ
+SHOW_CLOCK=${SHOW_CLOCK:-1}
 
 FFMPEG_PID=""
 
@@ -190,6 +194,11 @@ BANNER_HEIGHT=$((HEIGHT / 13))
 BANNER_FONTSIZE=$((HEIGHT / 25))
 BANNER_TEXT_Y=$((HEIGHT - BANNER_HEIGHT + (BANNER_HEIGHT - BANNER_FONTSIZE) / 2))
 NEWS_LABEL_WIDTH=$((WIDTH / 7))
+CLOCK_FONTSIZE=$((HEIGHT / 36))
+CLOCK_X=$((WIDTH / 80))
+CLOCK_BOX_W=$((WIDTH * 3 / 10))
+CLOCK_BOX_H=$((HEIGHT / 17))
+CLOCK_TEXT_Y=$((LOGO_MARGIN + (CLOCK_BOX_H - CLOCK_FONTSIZE) / 2))
 HEADLINE_SPEED=${HEADLINE_SPEED:-$((WIDTH / 12))}
 
 while true; do
@@ -205,6 +214,11 @@ while true; do
     if [ -n "$LOGO_FILE" ]; then
         FILTER="$FILTER;[1:v]scale=$LOGO_WIDTH:-1,format=rgba[logo];[$CURRENT][logo]overlay=W-w-$LOGO_MARGIN:$LOGO_MARGIN[with_logo]"
         CURRENT=with_logo
+    fi
+    if [ "$SHOW_CLOCK" = "1" ] && [ -n "$FONT_FILE" ]; then
+        # Date/time clock, top-left: dark glass box with a red accent bar.
+        FILTER="$FILTER;[$CURRENT]drawbox=x=$CLOCK_X:y=$LOGO_MARGIN:width=$CLOCK_BOX_W:height=$CLOCK_BOX_H:color=black@0.55:t=fill,drawbox=x=$CLOCK_X:y=$LOGO_MARGIN:width=8:height=$CLOCK_BOX_H:color=0xC8102E@1:t=fill,drawtext=fontfile=$FONT_FILE:text='%a %d %b %Y | %I\\:%M\\:%S %p':expansion=strftime:fontcolor=white:fontsize=$CLOCK_FONTSIZE:x=$((CLOCK_X + 28)):y=$CLOCK_TEXT_Y[with_clock]"
+        CURRENT=with_clock
     fi
     if [ -n "$FONT_FILE" ] && [ -n "$HEADLINE_TEXT" ]; then
         # Headline scrolls right to left and slides under the label box,

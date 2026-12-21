@@ -13,14 +13,16 @@ RUN apk add --no-cache \
         fontconfig \
         freetype \
         wget \
-        ca-certificates
+        ca-certificates \
+        tzdata
 
 WORKDIR /app
 
 COPY start.sh playlist.txt logo.png ./
 RUN chmod +x /app/start.sh && mkdir -p /app/live
 
-ENV PORT=8080 \
+ENV TZ=Asia/Dhaka \
+    PORT=8080 \
     WIDTH=1920 \
     HEIGHT=1080 \
     FPS=30 \
