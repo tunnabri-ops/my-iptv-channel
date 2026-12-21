@@ -188,8 +188,14 @@ fetch_headlines() {
         sed 's/$/  •  /' |
         tr -d '\n')
     if [ -n "$titles" ]; then
-        printf '%s' "$titles" > /tmp/headline.txt.tmp &&
-            mv /tmp/headline.txt.tmp /tmp/headline.txt
+        if [ "$titles" != "$(cat /tmp/headline.txt 2>/dev/null)" ]; then
+            printf '%s' "$titles" > /tmp/headline.txt.tmp &&
+                mv /tmp/headline.txt.tmp /tmp/headline.txt
+            # Restart the encoder so the ticker strip is re-rendered.
+            if [ -s /tmp/ffmpeg.pid ]; then
+                kill "$(cat /tmp/ffmpeg.pid)" 2>/dev/null
+            fi
+        fi
         log "headline feed updated ($HEADLINE_COUNT stories)"
     else
         log "headline feed fetch failed, keeping current headline: $(head -c 200 /tmp/feed-error.log 2>/dev/null)"
@@ -290,10 +296,29 @@ while true; do
         FILTER="$FILTER;[$CLOCK_IDX:v]scale=$CLOCK_W:-1,format=rgba[clock_logo];[$CURRENT][clock_logo]overlay=$CLOCK_X:$CLOCK_Y,drawtext=fontfile=$CLOCK_FONT:text='%I\\:%M\\:%S':expansion=strftime:fontcolor=0x222222:fontsize=$CLOCK_FONTSIZE:x=$CLOCK_X+($CLOCK_W-text_w)/2:y=$CLOCK_TIME_Y[with_clock]"
         CURRENT=with_clock
     fi
-    if [ -n "$FONT_FILE" ] && [ -n "$HEADLINE_TEXT" ]; then
-        # Headline scrolls right to left and slides under the label box,
-        # which is drawn after it so the text never crosses the label.
-        FILTER="$FILTER;[$CURRENT]drawbox=y=ih-$BANNER_HEIGHT:color=black@0.78:width=iw:height=$BANNER_HEIGHT:t=fill,drawtext=fontfile=$HEADLINE_FONT:textfile=/tmp/headline.txt:reload=1:expansion=none:text_shaping=1:fontcolor=white:fontsize=$BANNER_FONTSIZE:x=$WIDTH-mod(t*$HEADLINE_SPEED\\,$WIDTH-$NEWS_LABEL_WIDTH+text_w):y=$BANNER_TEXT_Y,drawbox=y=ih-$BANNER_HEIGHT:color=0xC8102E@1:width=$NEWS_LABEL_WIDTH:height=$BANNER_HEIGHT:t=fill,drawtext=fontfile=$FONT_FILE:textfile=/tmp/news-label.txt:expansion=none:fontcolor=white:fontsize=$BANNER_FONTSIZE:x=($NEWS_LABEL_WIDTH-text_w)/2:y=$BANNER_TEXT_Y,format=yuv420p[v_full]"
+    # Render the headline as an image strip: drawtext cannot shape
+    # Bengali conjuncts, Pillow/libraqm can. Fall back to drawtext if
+    # rendering is unavailable.
+    TICKER_IDX=""
+    TICKER_W=""
+    if [ -n "$FONT_FILE" ] && [ -s /tmp/headline.txt ] &&
+       [ -s "$APP_DIR/make_ticker.py" ] && [ -n "$HEADLINE_FONT" ]; then
+        TICKER_W=$(python3 "$APP_DIR/make_ticker.py" /tmp/headline.txt \
+            "$HEADLINE_FONT" "$BANNER_FONTSIZE" "$BANNER_HEIGHT" \
+            /tmp/ticker-strip.png 2>/dev/null)
+        case "$TICKER_W" in ''|*[!0-9]*) TICKER_W="" ;; esac
+    fi
+    if [ -n "$TICKER_W" ]; then
+        if [ -n "$CLOCK_IDX" ]; then TICKER_IDX=2; else TICKER_IDX=1; fi
+        TICKER_Y=$((HEIGHT - BANNER_HEIGHT))
+        # Two copies of the strip chase each other for a seamless loop;
+        # the label box is drawn last so text slides under it.
+        FILTER="$FILTER;[$TICKER_IDX:v]format=rgba,split=2[tick_a][tick_b]"
+        FILTER="$FILTER;[$CURRENT]drawbox=y=ih-$BANNER_HEIGHT:color=black@0.78:width=iw:height=$BANNER_HEIGHT:t=fill[banner_bg]"
+        FILTER="$FILTER;[banner_bg][tick_a]overlay=x='$WIDTH-mod(t*$HEADLINE_SPEED\\,$TICKER_W)':y=$TICKER_Y:eval=frame[tick_1]"
+        FILTER="$FILTER;[tick_1][tick_b]overlay=x='$WIDTH-mod(t*$HEADLINE_SPEED\\,$TICKER_W)+$TICKER_W':y=$TICKER_Y:eval=frame,drawbox=y=ih-$BANNER_HEIGHT:color=0xC8102E@1:width=$NEWS_LABEL_WIDTH:height=$BANNER_HEIGHT:t=fill,drawtext=fontfile=$FONT_FILE:textfile=/tmp/news-label.txt:expansion=none:fontcolor=white:fontsize=$BANNER_FONTSIZE:x=($NEWS_LABEL_WIDTH-text_w)/2:y=$BANNER_TEXT_Y,format=yuv420p[v_full]"
+    elif [ -n "$FONT_FILE" ] && [ -n "$HEADLINE_TEXT" ]; then
+        FILTER="$FILTER;[$CURRENT]drawbox=y=ih-$BANNER_HEIGHT:color=black@0.78:width=iw:height=$BANNER_HEIGHT:t=fill,drawtext=fontfile=$HEADLINE_FONT:textfile=/tmp/headline.txt:reload=1:expansion=none:fontcolor=white:fontsize=$BANNER_FONTSIZE:x=$WIDTH-mod(t*$HEADLINE_SPEED\\,$WIDTH-$NEWS_LABEL_WIDTH+text_w):y=$BANNER_TEXT_Y,drawbox=y=ih-$BANNER_HEIGHT:color=0xC8102E@1:width=$NEWS_LABEL_WIDTH:height=$BANNER_HEIGHT:t=fill,drawtext=fontfile=$FONT_FILE:textfile=/tmp/news-label.txt:expansion=none:fontcolor=white:fontsize=$BANNER_FONTSIZE:x=($NEWS_LABEL_WIDTH-text_w)/2:y=$BANNER_TEXT_Y,format=yuv420p[v_full]"
     else
         FILTER="$FILTER;[$CURRENT]format=yuv420p[v_full]"
     fi
@@ -312,6 +337,9 @@ while true; do
         -stream_loop -1 -i "$PLAYLIST"
     if [ -n "$CLOCK_IDX" ]; then
         set -- "$@" -loop 1 -framerate 1 -i "$CLOCK_LOGO_FILE"
+    fi
+    if [ -n "$TICKER_IDX" ]; then
+        set -- "$@" -loop 1 -framerate 1 -i /tmp/ticker-strip.png
     fi
     set -- "$@" -filter_complex "$FILTER"
     if [ "$ABR" = "1" ]; then
@@ -354,6 +382,7 @@ while true; do
 
     ffmpeg "$@" &
     FFMPEG_PID=$!
+    printf '%s' "$FFMPEG_PID" > /tmp/ffmpeg.pid
     wait "$FFMPEG_PID"
     STATUS=$?
     FFMPEG_PID=""

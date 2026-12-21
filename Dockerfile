@@ -14,12 +14,15 @@ RUN apk add --no-cache \
         freetype \
         wget \
         curl \
+        python3 \
+        py3-pillow \
+        libraqm \
         ca-certificates \
         tzdata
 
 WORKDIR /app
 
-COPY start.sh playlist.txt logo.png clock-logo.png clock-font.ttf headline-font.ttf ./
+COPY start.sh playlist.txt logo.png clock-logo.png clock-font.ttf headline-font.ttf make_ticker.py ./
 RUN chmod +x /app/start.sh && mkdir -p /app/live
 
 ENV TZ=Asia/Dhaka \
