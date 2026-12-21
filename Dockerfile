@@ -1,4 +1,4 @@
-FROM alpine:3.22
+FROM alpine:3.23
 
 LABEL org.opencontainers.image.title="my-iptv-channel" \
       org.opencontainers.image.description="Turn a list of video sources into a personal 24/7 TV channel (HLS)"
@@ -16,6 +16,7 @@ RUN apk add --no-cache \
         curl \
         python3 \
         py3-pillow \
+        libraqm \
         ca-certificates \
         tzdata
 
