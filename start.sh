@@ -280,12 +280,62 @@ CLOCK_FONT="$FONT_FILE"
 [ -s "$APP_DIR/clock-font.ttf" ] && CLOCK_FONT="$APP_DIR/clock-font.ttf"
 HEADLINE_SPEED=${HEADLINE_SPEED:-$((WIDTH / 12))}
 
+# Sources play one after another. Before each run, probe every source
+# and keep only the ones that answer, so a dead link is skipped and the
+# next link plays instead of the channel getting stuck on it.
+ACTIVE_PLAYLIST=/tmp/playlist-active.txt
+build_active_playlist() {
+    : > "$ACTIVE_PLAYLIST.tmp"
+    total=0
+    alive=0
+    while IFS= read -r line || [ -n "$line" ]; do
+        src=$(printf '%s' "$line" | sed -n "s/^file[[:space:]]*'\(.*\)'.*/\1/p")
+        [ -z "$src" ] && continue
+        total=$((total + 1))
+        if ffprobe -v error -rw_timeout 10000000 \
+               -show_entries stream=codec_type -of csv=p=0 "$src" 2>/dev/null |
+               grep -q video; then
+            printf "file '%s'\n" "$src" >> "$ACTIVE_PLAYLIST.tmp"
+            alive=$((alive + 1))
+        else
+            log "source not responding, skipping: $src"
+        fi
+    done < "$PLAYLIST"
+    if [ "$alive" -gt 0 ]; then
+        mv "$ACTIVE_PLAYLIST.tmp" "$ACTIVE_PLAYLIST"
+        log "sources ready: $alive of $total"
+    else
+        # Nothing answered; try the full list anyway and retry next run.
+        rm -f "$ACTIVE_PLAYLIST.tmp"
+        cp "$PLAYLIST" "$ACTIVE_PLAYLIST"
+        log "no source answered the check, trying the full list"
+    fi
+}
+
+# If a source dies mid-play and segments stop, restart the encoder;
+# the source check above then skips the dead link.
+watchdog() {
+    while kill -0 "$1" 2>/dev/null; do
+        sleep 10
+        newest=$(ls -t "$LIVE_DIR"/stream_*.ts 2>/dev/null | head -n 1)
+        if [ -n "$newest" ]; then
+            age=$(( $(date +%s) - $(stat -c %Y "$newest" 2>/dev/null || echo 0) ))
+            if [ "$age" -gt 45 ]; then
+                log "no new segment for ${age}s, restarting to skip the stuck source"
+                kill "$1" 2>/dev/null
+                return
+            fi
+        fi
+    done
+}
+
 while true; do
     # Start each run with a clean playlist so players never see segments
     # from a previous run.
     rm -f "$LIVE_DIR/master.m3u8" "$LIVE_DIR/stream.m3u8" "$LIVE_DIR"/stream_*.m3u8 "$LIVE_DIR"/stream_*.ts
 
     resolve_logo
+    build_active_playlist
 
     # Keep the source aspect ratio: scale to fit, then pad to the frame.
     FILTER="[0:v]scale=$WIDTH:$HEIGHT:force_original_aspect_ratio=decrease,pad=$WIDTH:$HEIGHT:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=$FPS[base]"
@@ -342,7 +392,7 @@ while true; do
     set -- -nostdin -hide_banner -loglevel info \
         -re -f concat -safe 0 \
         -protocol_whitelist file,http,https,tcp,tls \
-        -stream_loop -1 -i "$PLAYLIST"
+        -stream_loop -1 -i "$ACTIVE_PLAYLIST"
     if [ -n "$CLOCK_IDX" ]; then
         set -- "$@" -loop 1 -framerate 1 -i "$CLOCK_LOGO_FILE"
     fi
@@ -391,10 +441,12 @@ while true; do
     ffmpeg "$@" &
     FFMPEG_PID=$!
     printf '%s' "$FFMPEG_PID" > /tmp/ffmpeg.pid
+    watchdog "$FFMPEG_PID" &
+    WATCHDOG_PID=$!
     wait "$FFMPEG_PID"
+    kill "$WATCHDOG_PID" 2>/dev/null
     STATUS=$?
     FFMPEG_PID=""
-FEED_PID=""
 
     log "ffmpeg exited (status $STATUS), restarting in ${RESTART_DELAY}s"
     sleep "$RESTART_DELAY" &

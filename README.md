@@ -145,6 +145,10 @@ playlist, so existing links keep working.
 
 ## Reliability
 
+- **Dead sources are skipped:** sources play one after another; before
+  each run every link is probed and links that do not answer are left
+  out, so the next working link plays. A watchdog also restarts the
+  encoder if segments stop for 45 seconds mid-play.
 - **Auto-restart:** if FFmpeg exits (a source drops, the network hiccups),
   it is restarted automatically after a few seconds. The channel recovers
   on its own instead of the container dying.
