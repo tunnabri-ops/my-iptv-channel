@@ -4,7 +4,7 @@ Turn a list of video sources into your own personal 24/7 TV channel.
 
 FFmpeg loops the sources in `playlist.txt`, overlays the channel logo and
 a scrolling BD NEWS headline ticker and a live Bangladesh date/time
-news-style time logo (Bengali-digit clock), and re-encodes everything into one live HLS stream. Nginx serves the
+news-style time logo at the bottom right (Bengali-digit clock over the channel logo), and re-encodes everything into one live HLS stream. Nginx serves the
 stream, so any IPTV player, VLC, or web player that supports HLS can play it.
 
 The default output is 1080p (1920x1080 at 30 fps, 2500k video, 128k audio).

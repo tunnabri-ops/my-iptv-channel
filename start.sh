@@ -206,13 +206,16 @@ BANNER_HEIGHT=$((HEIGHT / 13))
 BANNER_FONTSIZE=$((HEIGHT / 25))
 BANNER_TEXT_Y=$((HEIGHT - BANNER_HEIGHT + (BANNER_HEIGHT - BANNER_FONTSIZE) / 2))
 NEWS_LABEL_WIDTH=$((WIDTH / 7))
-# News-style time logo, top-left: Bengali-digit clock over red letter
-# boxes and a world-map strip (clock-logo.png). clock-font.ttf maps the
-# ASCII digits strftime produces onto Bengali digit glyphs.
-CLOCK_X=$((WIDTH / 80))
+# News-style time logo, bottom-right above the ticker - the channel's
+# only logo: Bengali-digit clock over the ZIBO PLAY logo and a world-map
+# strip (clock-logo.png). clock-font.ttf maps the ASCII digits strftime
+# produces onto Bengali digit glyphs.
 CLOCK_W=$((WIDTH * 5 / 32))
+CLOCK_H=$((CLOCK_W * 232 / 300))
+CLOCK_X=$((WIDTH - CLOCK_W - LOGO_MARGIN))
+CLOCK_Y=$((HEIGHT - BANNER_HEIGHT - CLOCK_H - LOGO_MARGIN))
 CLOCK_FONTSIZE=$((HEIGHT / 27))
-CLOCK_TIME_Y=$((LOGO_MARGIN + HEIGHT / 135))
+CLOCK_TIME_Y=$((CLOCK_Y + HEIGHT / 135))
 CLOCK_LOGO_FILE=""
 [ -s "$APP_DIR/clock-logo.png" ] && CLOCK_LOGO_FILE="$APP_DIR/clock-logo.png"
 CLOCK_FONT="$FONT_FILE"
@@ -229,17 +232,10 @@ while true; do
     # Keep the source aspect ratio: scale to fit, then pad to the frame.
     FILTER="[0:v]scale=$WIDTH:$HEIGHT:force_original_aspect_ratio=decrease,pad=$WIDTH:$HEIGHT:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=$FPS[base]"
     CURRENT=base
-    NEXT_INPUT=1
-    LOGO_IDX=""
     CLOCK_IDX=""
-    if [ -n "$LOGO_FILE" ]; then
-        LOGO_IDX=$NEXT_INPUT; NEXT_INPUT=$((NEXT_INPUT + 1))
-        FILTER="$FILTER;[$LOGO_IDX:v]scale=$LOGO_WIDTH:-1,format=rgba[logo];[$CURRENT][logo]overlay=W-w-$LOGO_MARGIN:$LOGO_MARGIN[with_logo]"
-        CURRENT=with_logo
-    fi
     if [ "$SHOW_CLOCK" = "1" ] && [ -n "$CLOCK_LOGO_FILE" ] && [ -n "$CLOCK_FONT" ]; then
-        CLOCK_IDX=$NEXT_INPUT; NEXT_INPUT=$((NEXT_INPUT + 1))
-        FILTER="$FILTER;[$CLOCK_IDX:v]scale=$CLOCK_W:-1,format=rgba[clock_logo];[$CURRENT][clock_logo]overlay=$CLOCK_X:$LOGO_MARGIN,drawtext=fontfile=$CLOCK_FONT:text='%I\\:%M\\:%S':expansion=strftime:fontcolor=0x222222:fontsize=$CLOCK_FONTSIZE:x=$CLOCK_X+($CLOCK_W-text_w)/2:y=$CLOCK_TIME_Y[with_clock]"
+        CLOCK_IDX=1
+        FILTER="$FILTER;[$CLOCK_IDX:v]scale=$CLOCK_W:-1,format=rgba[clock_logo];[$CURRENT][clock_logo]overlay=$CLOCK_X:$CLOCK_Y,drawtext=fontfile=$CLOCK_FONT:text='%I\\:%M\\:%S':expansion=strftime:fontcolor=0x222222:fontsize=$CLOCK_FONTSIZE:x=$CLOCK_X+($CLOCK_W-text_w)/2:y=$CLOCK_TIME_Y[with_clock]"
         CURRENT=with_clock
     fi
     if [ -n "$FONT_FILE" ] && [ -n "$HEADLINE_TEXT" ]; then
@@ -262,9 +258,6 @@ while true; do
         -re -f concat -safe 0 \
         -protocol_whitelist file,http,https,tcp,tls \
         -stream_loop -1 -i "$PLAYLIST"
-    if [ -n "$LOGO_FILE" ]; then
-        set -- "$@" -loop 1 -framerate 1 -i "$LOGO_FILE"
-    fi
     if [ -n "$CLOCK_IDX" ]; then
         set -- "$@" -loop 1 -framerate 1 -i "$CLOCK_LOGO_FILE"
     fi
