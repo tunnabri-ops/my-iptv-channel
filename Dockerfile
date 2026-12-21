@@ -18,7 +18,7 @@ RUN apk add --no-cache \
 
 WORKDIR /app
 
-COPY start.sh playlist.txt logo.png ./
+COPY start.sh playlist.txt logo.png clock-logo.png clock-font.ttf ./
 RUN chmod +x /app/start.sh && mkdir -p /app/live
 
 ENV TZ=Asia/Dhaka \
