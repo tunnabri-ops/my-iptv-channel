@@ -20,10 +20,11 @@ FPS=${FPS:-30}
 VIDEO_BITRATE=${VIDEO_BITRATE:-2500k}
 AUDIO_BITRATE=${AUDIO_BITRATE:-128k}
 BUFSIZE=${BUFSIZE:-5000k}
-# 0 = let FFmpeg use all available CPU cores.
-THREADS=${THREADS:-0}
-# Static news banner at the bottom of the screen: a red label on the left
-# and a headline that stays in one place, like a TV news channel.
+# Encoder threads. 2 matches a 2-CPU instance; raise it on bigger
+# servers, or set 0 to let FFmpeg decide (it may overshoot in containers).
+THREADS=${THREADS:-2}
+# News ticker at the bottom of the screen: a red label fixed on the left
+# and a headline scrolling right to left, like a TV news channel.
 # BANNER_TEXT is still honoured as an alias for HEADLINE_TEXT.
 NEWS_LABEL=${NEWS_LABEL:-BD NEWS}
 HEADLINE_TEXT=${HEADLINE_TEXT:-${BANNER_TEXT:-আজকের খবর: সারাদেশের সর্বশেষ সংবাদ}}
@@ -189,7 +190,7 @@ BANNER_HEIGHT=$((HEIGHT / 13))
 BANNER_FONTSIZE=$((HEIGHT / 25))
 BANNER_TEXT_Y=$((HEIGHT - BANNER_HEIGHT + (BANNER_HEIGHT - BANNER_FONTSIZE) / 2))
 NEWS_LABEL_WIDTH=$((WIDTH / 7))
-HEADLINE_X=$((NEWS_LABEL_WIDTH + WIDTH / 80))
+HEADLINE_SPEED=${HEADLINE_SPEED:-$((WIDTH / 12))}
 
 while true; do
     # Start each run with a clean playlist so players never see segments
@@ -206,7 +207,9 @@ while true; do
         CURRENT=with_logo
     fi
     if [ -n "$FONT_FILE" ] && [ -n "$HEADLINE_TEXT" ]; then
-        FILTER="$FILTER;[$CURRENT]drawbox=y=ih-$BANNER_HEIGHT:color=black@0.78:width=iw:height=$BANNER_HEIGHT:t=fill,drawbox=y=ih-$BANNER_HEIGHT:color=0xC8102E@1:width=$NEWS_LABEL_WIDTH:height=$BANNER_HEIGHT:t=fill,drawtext=fontfile=$FONT_FILE:textfile=/tmp/news-label.txt:expansion=none:fontcolor=white:fontsize=$BANNER_FONTSIZE:x=($NEWS_LABEL_WIDTH-text_w)/2:y=$BANNER_TEXT_Y,drawtext=fontfile=$HEADLINE_FONT:textfile=/tmp/headline.txt:expansion=none:fontcolor=white:fontsize=$BANNER_FONTSIZE:x=$HEADLINE_X:y=$BANNER_TEXT_Y,format=yuv420p[v_out]"
+        # Headline scrolls right to left and slides under the label box,
+        # which is drawn after it so the text never crosses the label.
+        FILTER="$FILTER;[$CURRENT]drawbox=y=ih-$BANNER_HEIGHT:color=black@0.78:width=iw:height=$BANNER_HEIGHT:t=fill,drawtext=fontfile=$HEADLINE_FONT:textfile=/tmp/headline.txt:expansion=none:fontcolor=white:fontsize=$BANNER_FONTSIZE:x=$WIDTH-mod(t*$HEADLINE_SPEED\\,$WIDTH-$NEWS_LABEL_WIDTH+text_w):y=$BANNER_TEXT_Y,drawbox=y=ih-$BANNER_HEIGHT:color=0xC8102E@1:width=$NEWS_LABEL_WIDTH:height=$BANNER_HEIGHT:t=fill,drawtext=fontfile=$FONT_FILE:textfile=/tmp/news-label.txt:expansion=none:fontcolor=white:fontsize=$BANNER_FONTSIZE:x=($NEWS_LABEL_WIDTH-text_w)/2:y=$BANNER_TEXT_Y,format=yuv420p[v_out]"
     else
         FILTER="$FILTER;[$CURRENT]format=yuv420p[v_out]"
     fi

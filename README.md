@@ -3,7 +3,7 @@
 Turn a list of video sources into your own personal 24/7 TV channel.
 
 FFmpeg loops the sources in `playlist.txt`, overlays the channel logo and
-a static BD NEWS headline banner, and re-encodes everything into one live
+a scrolling BD NEWS headline ticker, and re-encodes everything into one live
 HLS stream. Nginx serves the
 stream, so any IPTV player, VLC, or web player that supports HLS can play it.
 
@@ -81,7 +81,8 @@ Everything is configured with environment variables:
 | `VIDEO_BITRATE` | `2500k`  | Video bitrate                                |
 | `AUDIO_BITRATE` | `128k`   | Audio bitrate                                |
 | `NEWS_LABEL`    | `BD NEWS` | Red label on the left of the news banner   |
-| `HEADLINE_TEXT` | see below | Static headline next to the label (Bengali OK) |
+| `HEADLINE_TEXT` | see below | Scrolling headline next to the label (Bengali OK) |
+| `THREADS`       | `2`      | Encoder threads; raise on bigger servers     |
 | `LOGO_URL`      | see below | Logo image URL; set to empty for no logo    |
 
 Sources keep their original aspect ratio - they are scaled to fit the output
@@ -98,8 +99,8 @@ docker run -d --name my-iptv-channel --restart unless-stopped \
 ```
 
 The logo and banner scale automatically with the output size. The
-headline stays in one place like a TV news channel - it does not scroll.
-Keep it short enough to fit the screen width.
+headline scrolls right to left like a TV news ticker, sliding under the
+fixed BD NEWS label.
 
 ### Logo
 
