@@ -88,6 +88,7 @@ Everything is configured with environment variables:
 | `THREADS`       | `2`      | Encoder threads; raise on bigger servers     |
 | `TZ`            | `Asia/Dhaka` | Timezone for the on-screen clock          |
 | `SHOW_CLOCK`    | `1`      | Set to `0` to hide the time-logo overlay     |
+| `SOURCE_START`  | `2`      | Start from this source number in playlist.txt |
 | `ABR`           | `1`      | Adaptive ladder 1080p/720p/360p; `0` = single rendition |
 | `LOGO_URL`      | see below | Logo image URL; set to empty for no logo    |
 

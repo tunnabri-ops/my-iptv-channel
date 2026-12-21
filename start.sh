@@ -284,6 +284,8 @@ HEADLINE_SPEED=${HEADLINE_SPEED:-$((WIDTH / 12))}
 # and keep only the ones that answer, so a dead link is skipped and the
 # next link plays instead of the channel getting stuck on it.
 ACTIVE_PLAYLIST=/tmp/playlist-active.txt
+# Start streaming from this source number in playlist.txt (1 = first).
+SOURCE_START=${SOURCE_START:-2}
 build_active_playlist() {
     : > "$ACTIVE_PLAYLIST.tmp"
     total=0
@@ -292,6 +294,10 @@ build_active_playlist() {
         src=$(printf '%s' "$line" | sed -n "s/^file[[:space:]]*'\(.*\)'.*/\1/p")
         [ -z "$src" ] && continue
         total=$((total + 1))
+        if [ "$total" -lt "$SOURCE_START" ]; then
+            log "skipping source $total (starting from source $SOURCE_START)"
+            continue
+        fi
         if ffprobe -v error -rw_timeout 10000000 \
                -show_entries stream=codec_type -of csv=p=0 "$src" 2>/dev/null |
                grep -q video; then
