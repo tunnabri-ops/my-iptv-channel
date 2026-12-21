@@ -8,7 +8,7 @@ services:
     environment:
       # Uncomment and edit to customise the channel.
       # HEADLINE_TEXT: "আজকের খবর: সারাদেশের সর্বশেষ সংবাদ"
-      # NEWS_LABEL: "BD NEWS"
+      # NEWS_LABEL: "NEWS"
       # LOGO_URL: "https://example.com/logo.png"
       # Smaller output for weak servers (default is 1920x1080):
       # WIDTH: "1280"
