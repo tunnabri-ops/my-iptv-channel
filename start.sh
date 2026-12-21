@@ -28,6 +28,12 @@ THREADS=${THREADS:-2}
 # BANNER_TEXT is still honoured as an alias for HEADLINE_TEXT.
 NEWS_LABEL=${NEWS_LABEL:-BD NEWS}
 HEADLINE_TEXT=${HEADLINE_TEXT:-${BANNER_TEXT:-আজকের খবর: সারাদেশের সর্বশেষ সংবাদ}}
+# Live headlines from an RSS news feed, refreshed in the background and
+# scrolled in the ticker. Set HEADLINE_FEED_URL empty to use the static
+# HEADLINE_TEXT instead.
+HEADLINE_FEED_URL=${HEADLINE_FEED_URL-https://www.risingbd.com/rss/rss.xml}
+HEADLINE_REFRESH=${HEADLINE_REFRESH:-600}
+HEADLINE_COUNT=${HEADLINE_COUNT:-10}
 # The bundled logo.png is used by default. Set LOGO_URL to fetch a different
 # logo at startup, or mount your own logo.png / logo.jpg into the app
 # directory to override both.
@@ -44,6 +50,7 @@ SHOW_CLOCK=${SHOW_CLOCK:-1}
 ABR=${ABR:-1}
 
 FFMPEG_PID=""
+FEED_PID=""
 
 log() {
     echo "[my-iptv-channel] $*"
@@ -162,11 +169,47 @@ http {
 EOF
 }
 
+# --- headline feed ------------------------------------------------------------
+# Pull the newest item titles out of an RSS feed and join them into one
+# ticker line. A failed fetch keeps whatever headline is already showing.
+fetch_headlines() {
+    titles=$(wget -T 15 -qO- "$HEADLINE_FEED_URL" 2>/dev/null |
+        tr '\n' ' ' |
+        sed 's/<item>/\n<item>/g' |
+        grep '<item>' |
+        head -n "$HEADLINE_COUNT" |
+        sed -e 's/.*<title><!\[CDATA\[//' -e 's/\]\]><\/title>.*//' \
+            -e 's/.*<title>//' -e 's/<\/title>.*//' \
+            -e 's/&amp;/\&/g' -e 's/&quot;/"/g' -e "s/&#39;/'/g" \
+            -e 's/&lt;/</g' -e 's/&gt;/>/g' \
+            -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' |
+        grep -v '^$' |
+        sed 's/$/  •  /' |
+        tr -d '\n')
+    if [ -n "$titles" ]; then
+        printf '%s' "$titles" > /tmp/headline.txt.tmp &&
+            mv /tmp/headline.txt.tmp /tmp/headline.txt
+        log "headline feed updated ($HEADLINE_COUNT stories)"
+    else
+        log "headline feed fetch failed, keeping current headline"
+    fi
+}
+
+headline_feed_loop() {
+    while true; do
+        fetch_headlines
+        sleep "$HEADLINE_REFRESH"
+    done
+}
+
 # --- shutdown ---------------------------------------------------------------
 shutdown() {
     log "shutting down"
     if [ -n "$FFMPEG_PID" ]; then
         kill "$FFMPEG_PID" 2>/dev/null
+    fi
+    if [ -n "$FEED_PID" ]; then
+        kill "$FEED_PID" 2>/dev/null
     fi
     "$NGINX_BIN" -c "$NGINX_CONF" -s quit 2>/dev/null
     exit 0
@@ -182,6 +225,10 @@ fi
 mkdir -p "$LIVE_DIR"
 printf '%s' "$NEWS_LABEL" > /tmp/news-label.txt
 printf '%s' "$HEADLINE_TEXT" > /tmp/headline.txt
+if [ -n "$HEADLINE_FEED_URL" ]; then
+    headline_feed_loop &
+    FEED_PID=$!
+fi
 FONT_FILE=$(find_font)
 # Prefer a Bengali font for the headline; fall back to the banner font.
 HEADLINE_FONT=$(find_bengali_font)
@@ -241,7 +288,7 @@ while true; do
     if [ -n "$FONT_FILE" ] && [ -n "$HEADLINE_TEXT" ]; then
         # Headline scrolls right to left and slides under the label box,
         # which is drawn after it so the text never crosses the label.
-        FILTER="$FILTER;[$CURRENT]drawbox=y=ih-$BANNER_HEIGHT:color=black@0.78:width=iw:height=$BANNER_HEIGHT:t=fill,drawtext=fontfile=$HEADLINE_FONT:textfile=/tmp/headline.txt:expansion=none:fontcolor=white:fontsize=$BANNER_FONTSIZE:x=$WIDTH-mod(t*$HEADLINE_SPEED\\,$WIDTH-$NEWS_LABEL_WIDTH+text_w):y=$BANNER_TEXT_Y,drawbox=y=ih-$BANNER_HEIGHT:color=0xC8102E@1:width=$NEWS_LABEL_WIDTH:height=$BANNER_HEIGHT:t=fill,drawtext=fontfile=$FONT_FILE:textfile=/tmp/news-label.txt:expansion=none:fontcolor=white:fontsize=$BANNER_FONTSIZE:x=($NEWS_LABEL_WIDTH-text_w)/2:y=$BANNER_TEXT_Y,format=yuv420p[v_full]"
+        FILTER="$FILTER;[$CURRENT]drawbox=y=ih-$BANNER_HEIGHT:color=black@0.78:width=iw:height=$BANNER_HEIGHT:t=fill,drawtext=fontfile=$HEADLINE_FONT:textfile=/tmp/headline.txt:reload=1:expansion=none:fontcolor=white:fontsize=$BANNER_FONTSIZE:x=$WIDTH-mod(t*$HEADLINE_SPEED\\,$WIDTH-$NEWS_LABEL_WIDTH+text_w):y=$BANNER_TEXT_Y,drawbox=y=ih-$BANNER_HEIGHT:color=0xC8102E@1:width=$NEWS_LABEL_WIDTH:height=$BANNER_HEIGHT:t=fill,drawtext=fontfile=$FONT_FILE:textfile=/tmp/news-label.txt:expansion=none:fontcolor=white:fontsize=$BANNER_FONTSIZE:x=($NEWS_LABEL_WIDTH-text_w)/2:y=$BANNER_TEXT_Y,format=yuv420p[v_full]"
     else
         FILTER="$FILTER;[$CURRENT]format=yuv420p[v_full]"
     fi
@@ -305,6 +352,7 @@ while true; do
     wait "$FFMPEG_PID"
     STATUS=$?
     FFMPEG_PID=""
+FEED_PID=""
 
     log "ffmpeg exited (status $STATUS), restarting in ${RESTART_DELAY}s"
     sleep "$RESTART_DELAY" &
