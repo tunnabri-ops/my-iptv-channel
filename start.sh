@@ -38,7 +38,7 @@ RESTART_DELAY=${RESTART_DELAY:-3}
 TZ=${TZ:-Asia/Dhaka}
 export TZ
 SHOW_CLOCK=${SHOW_CLOCK:-1}
-# Adaptive bitrate ladder (1080p/720p/480p/360p) so players can switch
+# Adaptive bitrate ladder (1080p/720p/360p) so players can switch
 # resolution up or down with the viewer's network. Set ABR=0 for a single
 # rendition at WIDTHxHEIGHT.
 ABR=${ABR:-1}
@@ -239,11 +239,10 @@ while true; do
 
     if [ "$ABR" = "1" ]; then
         W720=$((WIDTH * 2 / 3 / 2 * 2));  H720=$((HEIGHT * 2 / 3 / 2 * 2))
-        W480=$((WIDTH * 4 / 9 / 2 * 2));  H480=$((HEIGHT * 4 / 9 / 2 * 2))
         W360=$((WIDTH / 3 / 2 * 2));      H360=$((HEIGHT / 3 / 2 * 2))
-        FILTER="$FILTER;[v_full]split=4[v0_in][v1_in][v2_in][v3_in]"
+        FILTER="$FILTER;[v_full]split=3[v0_in][v1_in][v2_in]"
         FILTER="$FILTER;[v0_in]scale=$WIDTH:$HEIGHT[v0];[v1_in]scale=$W720:$H720[v1]"
-        FILTER="$FILTER;[v2_in]scale=$W480:$H480[v2];[v3_in]scale=$W360:$H360[v3]"
+        FILTER="$FILTER;[v2_in]scale=$W360:$H360[v2]"
     fi
 
     set -- -nostdin -hide_banner -loglevel info \
@@ -261,22 +260,21 @@ while true; do
         # few segments, never the start of the programme.
         set -- "$@" \
             -map "[v0]" -map "0:a?" -map "[v1]" -map "0:a?" \
-            -map "[v2]" -map "0:a?" -map "[v3]" -map "0:a?" \
+            -map "[v2]" -map "0:a?" \
             -c:v libx264 -preset ultrafast -tune zerolatency \
             -b:v:0 "$VIDEO_BITRATE" -maxrate:v:0 "$VIDEO_BITRATE" -bufsize:v:0 "$BUFSIZE" \
             -b:v:1 1500k -maxrate:v:1 1500k -bufsize:v:1 3000k \
-            -b:v:2 800k -maxrate:v:2 800k -bufsize:v:2 1600k \
-            -b:v:3 450k -maxrate:v:3 450k -bufsize:v:3 900k \
+            -b:v:2 450k -maxrate:v:2 450k -bufsize:v:2 900k \
             -g "$GOP" -keyint_min "$GOP" -sc_threshold 0 \
             -threads "$THREADS" \
-            -c:a aac -b:a:0 "$AUDIO_BITRATE" -b:a:1 96k -b:a:2 64k -b:a:3 64k \
+            -c:a aac -b:a:0 "$AUDIO_BITRATE" -b:a:1 96k -b:a:2 64k \
             -ar 44100 -ac 2 \
             -avoid_negative_ts make_zero \
             -f hls -hls_time 4 -hls_list_size 6 \
             -hls_flags delete_segments+independent_segments \
             -hls_segment_filename "$LIVE_DIR/stream_%v_%05d.ts" \
             -master_pl_name master.m3u8 \
-            -var_stream_map "v:0,a:0,name:1080p v:1,a:1,name:720p v:2,a:2,name:480p v:3,a:3,name:360p" \
+            -var_stream_map "v:0,a:0,name:1080p v:1,a:1,name:720p v:2,a:2,name:360p" \
             "$LIVE_DIR/stream_%v.m3u8"
     else
         set -- "$@" \

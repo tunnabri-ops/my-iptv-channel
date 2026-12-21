@@ -85,7 +85,7 @@ Everything is configured with environment variables:
 | `THREADS`       | `2`      | Encoder threads; raise on bigger servers     |
 | `TZ`            | `Asia/Dhaka` | Timezone for the on-screen clock          |
 | `SHOW_CLOCK`    | `1`      | Set to `0` to hide the date/time overlay     |
-| `ABR`           | `1`      | Adaptive ladder 1080p/720p/480p/360p; `0` = single rendition |
+| `ABR`           | `1`      | Adaptive ladder 1080p/720p/360p; `0` = single rendition |
 | `LOGO_URL`      | see below | Logo image URL; set to empty for no logo    |
 
 Sources keep their original aspect ratio - they are scaled to fit the output
@@ -129,7 +129,7 @@ own stream and players would get inconsistent playlists.
 
 ## Adaptive quality and live join
 
-The stream is published as an adaptive (ABR) HLS ladder - 1080p, 720p, 480p
+The stream is published as an adaptive (ABR) HLS ladder - 1080p, 720p
 and 360p in one `master.m3u8`. Players pick the rendition that fits the
 viewer's network and switch up or down automatically when conditions change,
 instead of buffering. Keyframes are aligned across renditions so switching
