@@ -141,9 +141,12 @@ http {
             return 200 "OK\n";
         }
 
-        # Old single-rendition link keeps working.
+        # Old single-rendition link keeps working. Served internally
+        # rather than redirected: behind a TLS-terminating proxy an
+        # absolute redirect would point at http://host:PORT, which
+        # players cannot reach.
         location = /live/stream.m3u8 {
-            return 302 /live/master.m3u8;
+            rewrite ^ /live/master.m3u8 last;
         }
 
         location /live/ {

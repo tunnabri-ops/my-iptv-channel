@@ -137,8 +137,8 @@ is clean.
 
 It is a live channel, not a video file: the playlist only holds the last few
 segments, so anyone who opens the stream joins at the live point, never from
-the beginning. The old `/live/stream.m3u8` link redirects to the master
-playlist.
+the beginning. The old `/live/stream.m3u8` link serves the same master
+playlist, so existing links keep working.
 
 ## Reliability
 
