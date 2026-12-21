@@ -287,9 +287,13 @@ ACTIVE_PLAYLIST=/tmp/playlist-active.txt
 # Start streaming from this source number in playlist.txt (1 = first).
 SOURCE_START=${SOURCE_START:-2}
 build_active_playlist() {
-    : > "$ACTIVE_PLAYLIST.tmp"
+    # Probe in parallel batches so a long playlist does not keep the
+    # channel down for minutes at every restart.
+    probe_dir=/tmp/source-probe
+    rm -rf "$probe_dir"
+    mkdir -p "$probe_dir"
     total=0
-    alive=0
+    running=0
     while IFS= read -r line || [ -n "$line" ]; do
         src=$(printf '%s' "$line" | sed -n "s/^file[[:space:]]*'\(.*\)'.*/\1/p")
         [ -z "$src" ] && continue
@@ -298,15 +302,35 @@ build_active_playlist() {
             log "skipping source $total (starting from source $SOURCE_START)"
             continue
         fi
-        if ffprobe -v error -rw_timeout 10000000 \
-               -show_entries stream=codec_type -of csv=p=0 "$src" 2>/dev/null |
-               grep -q video; then
-            printf "file '%s'\n" "$src" >> "$ACTIVE_PLAYLIST.tmp"
-            alive=$((alive + 1))
-        else
-            log "source not responding, skipping: $src"
+        printf '%s' "$src" > "$probe_dir/$total.src"
+        (
+            if ffprobe -v error -rw_timeout 8000000 \
+                   -show_entries stream=codec_type -of csv=p=0 "$src" 2>/dev/null |
+                   grep -q video; then
+                : > "$probe_dir/$total.ok"
+            fi
+        ) &
+        running=$((running + 1))
+        if [ "$running" -ge 20 ]; then
+            wait
+            running=0
         fi
     done < "$PLAYLIST"
+    wait
+
+    : > "$ACTIVE_PLAYLIST.tmp"
+    alive=0
+    n=$SOURCE_START
+    while [ "$n" -le "$total" ]; do
+        if [ -e "$probe_dir/$n.ok" ]; then
+            printf "file '%s'\n" "$(cat "$probe_dir/$n.src")" >> "$ACTIVE_PLAYLIST.tmp"
+            alive=$((alive + 1))
+        elif [ -e "$probe_dir/$n.src" ]; then
+            log "source $n not responding, skipping"
+        fi
+        n=$((n + 1))
+    done
+    rm -rf "$probe_dir"
     if [ "$alive" -gt 0 ]; then
         mv "$ACTIVE_PLAYLIST.tmp" "$ACTIVE_PLAYLIST"
         log "sources ready: $alive of $total"
