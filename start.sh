@@ -285,7 +285,7 @@ HEADLINE_SPEED=${HEADLINE_SPEED:-$((WIDTH / 12))}
 # next link plays instead of the channel getting stuck on it.
 ACTIVE_PLAYLIST=/tmp/playlist-active.txt
 # Start streaming from this source number in playlist.txt (1 = first).
-SOURCE_START=${SOURCE_START:-2}
+SOURCE_START=${SOURCE_START:-20}
 build_active_playlist() {
     # Probe in parallel batches so a long playlist does not keep the
     # channel down for minutes at every restart.
