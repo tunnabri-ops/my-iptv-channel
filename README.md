@@ -2,10 +2,11 @@
 
 Turn a list of video sources into your own personal 24/7 TV channel.
 
-FFmpeg loops the sources in `playlist.txt`, overlays the channel logo and
-a scrolling BD NEWS headline ticker and a live Bangladesh date/time
-news-style time logo at the bottom right (Bengali-digit clock over the channel logo), and re-encodes everything into one live HLS stream. Nginx serves the
-stream, so any IPTV player, VLC, or web player that supports HLS can play it.
+FFmpeg plays the sources in `playlist.txt` one after another, overlays
+a scrolling headline ticker and a news-style time logo at the bottom
+right (Bengali-digit clock over the channel logo), and re-encodes
+everything into one live HLS stream. Nginx serves the stream, so any
+IPTV player, VLC, or web player that supports HLS can play it.
 
 The default output is 1080p (1920x1080 at 30 fps, 2500k video, 128k audio).
 Re-encoding 1080p in real time needs a decent CPU - 2 cores is a comfortable
@@ -53,8 +54,9 @@ curl http://localhost:8080/health
 ## Playlist
 
 `playlist.txt` uses FFmpeg's concat format, one source per line. Sources can
-be direct video files or stream URLs, and they play in order, looping
-forever:
+be direct video files or stream URLs. They play in order, one after
+another: when a source finishes it leaves the rotation and the next
+source plays, and after the last source the rotation starts again:
 
 ```
 file 'https://example.com/movie-1.mp4'
@@ -89,6 +91,9 @@ Everything is configured with environment variables:
 | `TZ`            | `Asia/Dhaka` | Timezone for the on-screen clock          |
 | `SHOW_CLOCK`    | `1`      | Set to `0` to hide the time-logo overlay     |
 | `SOURCE_START`  | `20`     | Start from this source number in playlist.txt |
+| `SCHEDULE_EPOCH` | `1798091100` | Unix time the rotation starts; restarts resume at the scheduled source and offset |
+| `SOURCE_MAX_DURATION` | `3600` | Longest an unknown-duration source may play, in seconds |
+| `STALL_TIMEOUT` | `45`     | Skip a source after this many seconds without a new segment |
 | `ABR`           | `1`      | Adaptive ladder 1080p/720p/360p; `0` = single rendition |
 | `LOGO_URL`      | see below | Logo image URL; set to empty for no logo    |
 
@@ -107,12 +112,12 @@ docker run -d --name my-iptv-channel --restart unless-stopped \
 
 The logo and banner scale automatically with the output size. The
 headline scrolls right to left like a TV news ticker, sliding under the
-fixed BD NEWS label.
+fixed ZIBO TV label.
 
 ### Logo
 
-The bundled `logo.png` (transparent background) is shown in the top-right
-corner by default. To use a different logo, in order of priority:
+The channel's only on-screen logo is the time logo at the bottom right,
+above the ticker. To use a different logo file, in order of priority:
 
 1. Mount your own file over it: `-v ./my-logo.png:/app/logo.png:ro`
 2. Replace `logo.png` in the repository and rebuild.
@@ -146,24 +151,33 @@ playlist, so existing links keep working.
 
 ## Reliability
 
-- **Dead sources are skipped:** sources play one after another; before
-  each run every link is probed and links that do not answer are left
-  out, so the next working link plays. A watchdog also restarts the
-  encoder if segments stop for 45 seconds mid-play.
-- **Auto-restart:** if FFmpeg exits (a source drops, the network hiccups),
-  it is restarted automatically after a few seconds. The channel recovers
-  on its own instead of the container dying.
+- **One after another:** each source plays in its own FFmpeg run. When
+  it finishes - or fails, or stalls for `STALL_TIMEOUT` seconds - it is
+  removed from the rotation and the next source plays. Sources are
+  never deleted from `playlist.txt`; a finished source returns when
+  the rotation comes around again.
+- **Dead sources are skipped:** before a rotation starts, every link
+  is probed (in parallel) and links that do not answer are left out,
+  so the next working link plays.
+- **Restarts resume the programme:** the rotation is a fixed timeline
+  anchored at `SCHEDULE_EPOCH`. If the encoder or the container
+  restarts, playback resumes at the source and offset the schedule
+  calls for, instead of going back to the first source.
+- **Seamless transitions:** the HLS playlist is appended to between
+  sources, so segment numbering keeps advancing and players ride
+  through the change of programme.
 - **No stale playlists:** HLS playlists and segments are served with
   `Cache-Control: no-cache`, so players never stall on a cached playlist.
 - **Health check:** the image ships a Docker `HEALTHCHECK` that verifies
   Nginx answers and a stream playlist exists.
-- **Clean restarts:** old segments are removed before each FFmpeg run, so
-  players never see leftovers from a previous run.
 
 ## How it works
 
 ```
-playlist.txt ──► FFmpeg (loop, scale/pad, logo + banner, x264/AAC)
+playlist.txt ──► probe sources, build the rotation schedule
+                      │
+                      ▼
+              FFmpeg per source (scale/pad, time logo + ticker, x264/AAC)
                       │
                       ▼
               /app/live/master.m3u8 + rendition playlists + .ts segments
@@ -173,9 +187,9 @@ playlist.txt ──► FFmpeg (loop, scale/pad, logo + banner, x264/AAC)
 ```
 
 - `Dockerfile` - Alpine image with FFmpeg and Nginx.
-- `start.sh` - generates the Nginx config, resolves the logo, and runs
-  FFmpeg in a restart loop.
-- `playlist.txt` - the sources to loop.
+- `start.sh` - generates the Nginx config, probes the sources, and
+  plays them one after another on the schedule.
+- `playlist.txt` - the sources to play in rotation.
 - `docker-compose.yml` - one-command deployment with the playlist mounted
   from the host.
 

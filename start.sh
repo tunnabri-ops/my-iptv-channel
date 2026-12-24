@@ -1,11 +1,15 @@
 #!/bin/sh
-# my-iptv-channel: loop the sources in playlist.txt into one 24/7 HLS channel.
+# my-iptv-channel: play the sources in playlist.txt one after another
+# as one 24/7 HLS channel.
 #
-# FFmpeg re-encodes the sources (channel logo + static news banner
-# overlaid) and Nginx
-# serves the result at /live/stream.m3u8. If FFmpeg exits for any reason -
-# a dropped source, a network hiccup - it is restarted automatically, so the
-# channel comes back on its own instead of the container dying.
+# Each source is encoded by its own FFmpeg run. When a source finishes
+# (or fails), it is removed from the rotation and the next source
+# plays; after the last one the rotation starts again. A schedule
+# anchor (SCHEDULE_EPOCH) decides which source should be on air at any
+# wall-clock time, so if the encoder or the whole container restarts,
+# playback resumes at the scheduled source and offset instead of going
+# back to the first source. Nginx serves the result at
+# /live/master.m3u8.
 
 APP_DIR=${APP_DIR:-/app}
 LIVE_DIR=${LIVE_DIR:-$APP_DIR/live}
@@ -49,6 +53,20 @@ SHOW_CLOCK=${SHOW_CLOCK:-1}
 # resolution up or down with the viewer's network. Set ABR=0 for a single
 # rendition at WIDTHxHEIGHT.
 ABR=${ABR:-1}
+# Start streaming from this source number in playlist.txt (1 = first).
+SOURCE_START=${SOURCE_START:-20}
+# Schedule anchor: the Unix time at which the first source in the
+# rotation starts. The programme position is derived from the wall
+# clock, so a restart resumes where the schedule says instead of
+# replaying the first source. The default is 2026-12-24 11:45
+# Asia/Dhaka. Changing this shifts the whole programme.
+SCHEDULE_EPOCH=${SCHEDULE_EPOCH:-1798091100}
+# Longest a source with unknown duration (e.g. a live stream) may hold
+# the channel before the next source takes over, in seconds.
+SOURCE_MAX_DURATION=${SOURCE_MAX_DURATION:-3600}
+# Kill and skip a source when no new HLS segment has been produced
+# for this many seconds.
+STALL_TIMEOUT=${STALL_TIMEOUT:-45}
 
 FFMPEG_PID=""
 FEED_PID=""
@@ -192,7 +210,10 @@ fetch_headlines() {
             printf '%s' "$titles" > /tmp/headline.txt.tmp &&
                 mv /tmp/headline.txt.tmp /tmp/headline.txt
             # Restart the encoder so the ticker strip is re-rendered.
+            # The flag tells the playback loop to resume the same
+            # source at the current offset instead of skipping it.
             if [ -s /tmp/ffmpeg.pid ]; then
+                : > /tmp/headline-changed
                 kill "$(cat /tmp/ffmpeg.pid)" 2>/dev/null
             fi
         fi
@@ -280,13 +301,14 @@ CLOCK_FONT="$FONT_FILE"
 [ -s "$APP_DIR/clock-font.ttf" ] && CLOCK_FONT="$APP_DIR/clock-font.ttf"
 HEADLINE_SPEED=${HEADLINE_SPEED:-$((WIDTH / 12))}
 
-# Sources play one after another. Before each run, probe every source
-# and keep only the ones that answer, so a dead link is skipped and the
-# next link plays instead of the channel getting stuck on it.
-ACTIVE_PLAYLIST=/tmp/playlist-active.txt
-# Start streaming from this source number in playlist.txt (1 = first).
-SOURCE_START=${SOURCE_START:-20}
-build_active_playlist() {
+# --- source list and schedule -------------------------------------------------
+# Sources play one after another, each in its own FFmpeg run. Before a
+# rotation starts, every source is probed and only the ones that answer
+# are kept, so a dead link is skipped and the next link plays instead of
+# the channel getting stuck on it. The probe also records each source's
+# duration, which the schedule below uses.
+SOURCE_LIST=/tmp/sources.tsv
+build_source_list() {
     # Probe in parallel batches so a long playlist does not keep the
     # channel down for minutes at every restart.
     probe_dir=/tmp/source-probe
@@ -299,15 +321,25 @@ build_active_playlist() {
         [ -z "$src" ] && continue
         total=$((total + 1))
         if [ "$total" -lt "$SOURCE_START" ]; then
-            log "skipping source $total (starting from source $SOURCE_START)"
             continue
         fi
         printf '%s' "$src" > "$probe_dir/$total.src"
         (
-            if ffprobe -v error -rw_timeout 8000000 \
-                   -show_entries stream=codec_type -of csv=p=0 "$src" 2>/dev/null |
-                   grep -q video; then
-                : > "$probe_dir/$total.ok"
+            probe_out=$(ffprobe -v error -rw_timeout 8000000 \
+                -show_entries stream=codec_type \
+                -show_entries format=duration \
+                -of csv=p=0 "$src" 2>/dev/null)
+            if printf '%s\n' "$probe_out" | grep -qx video; then
+                dur=$(printf '%s\n' "$probe_out" |
+                    grep -E '^[0-9]+(\.[0-9]+)?$' | head -n 1)
+                dur=${dur%%.*}
+                [ -n "$dur" ] || dur=0
+                if printf '%s\n' "$probe_out" | grep -qx audio; then
+                    aud=1
+                else
+                    aud=0
+                fi
+                printf '%s %s' "$dur" "$aud" > "$probe_dir/$total.ok"
             fi
         ) &
         running=$((running + 1))
@@ -318,61 +350,108 @@ build_active_playlist() {
     done < "$PLAYLIST"
     wait
 
-    : > "$ACTIVE_PLAYLIST.tmp"
+    : > "$SOURCE_LIST.tmp"
     alive=0
     n=$SOURCE_START
     while [ "$n" -le "$total" ]; do
         if [ -e "$probe_dir/$n.ok" ]; then
-            printf "file '%s'\n" "$(cat "$probe_dir/$n.src")" >> "$ACTIVE_PLAYLIST.tmp"
+            read -r dur aud < "$probe_dir/$n.ok"
+            printf '%s\t%s\t%s\t%s\n' "$n" "$dur" "$aud" \
+                "$(cat "$probe_dir/$n.src")" >> "$SOURCE_LIST.tmp"
             alive=$((alive + 1))
         elif [ -e "$probe_dir/$n.src" ]; then
             log "source $n not responding, skipping"
         fi
         n=$((n + 1))
     done
-    rm -rf "$probe_dir"
     if [ "$alive" -gt 0 ]; then
-        mv "$ACTIVE_PLAYLIST.tmp" "$ACTIVE_PLAYLIST"
+        mv "$SOURCE_LIST.tmp" "$SOURCE_LIST"
         log "sources ready: $alive of $total"
     else
-        # Nothing answered; try the full list anyway and retry next run.
-        rm -f "$ACTIVE_PLAYLIST.tmp"
-        cp "$PLAYLIST" "$ACTIVE_PLAYLIST"
+        # Nothing answered; try the full list anyway and retry later.
+        : > "$SOURCE_LIST.tmp"
+        n=$SOURCE_START
+        while [ "$n" -le "$total" ]; do
+            if [ -e "$probe_dir/$n.src" ]; then
+                printf '%s\t0\t0\t%s\n' "$n" \
+                    "$(cat "$probe_dir/$n.src")" >> "$SOURCE_LIST.tmp"
+            fi
+            n=$((n + 1))
+        done
+        mv "$SOURCE_LIST.tmp" "$SOURCE_LIST"
         log "no source answered the check, trying the full list"
     fi
+    rm -rf "$probe_dir"
 }
 
-# If a source dies mid-play and segments stop, restart the encoder;
-# the source check above then skips the dead link.
+count_sources() {
+    wc -l < "$SOURCE_LIST" | tr -d ' '
+}
+
+# Which source should be on air now, and at what offset? The rotation
+# is a fixed timeline anchored at SCHEDULE_EPOCH, so after any restart
+# playback resumes at the scheduled place instead of the first source.
+# Prints "<rotation index> <offset seconds>".
+schedule_position() {
+    python3 - "$SOURCE_LIST" "$SCHEDULE_EPOCH" "$SOURCE_MAX_DURATION" <<'PY'
+import sys, time
+
+path, epoch, max_duration = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+durations = []
+try:
+    with open(path) as handle:
+        for line in handle:
+            fields = line.rstrip("\n").split("\t")
+            if len(fields) >= 2:
+                duration = int(fields[1])
+                durations.append(duration if duration > 0 else max_duration)
+except OSError:
+    pass
+if not durations:
+    print("1 0")
+    raise SystemExit
+now = int(time.time())
+if now <= epoch:
+    print("1 0")
+    raise SystemExit
+position = (now - epoch) % sum(durations)
+for index, duration in enumerate(durations, start=1):
+    if position < duration:
+        print(index, position)
+        break
+    position -= duration
+PY
+}
+
+# If a source dies mid-play and segments stop, kill the encoder; the
+# playback loop then removes that source and moves to the next one.
 watchdog() {
+    last_segment=$(date +%s)
     while kill -0 "$1" 2>/dev/null; do
-        sleep 10
+        sleep 5
         newest=$(ls -t "$LIVE_DIR"/stream_*.ts 2>/dev/null | head -n 1)
         if [ -n "$newest" ]; then
-            age=$(( $(date +%s) - $(stat -c %Y "$newest" 2>/dev/null || echo 0) ))
-            if [ "$age" -gt 45 ]; then
-                log "no new segment for ${age}s, restarting to skip the stuck source"
-                kill "$1" 2>/dev/null
-                return
+            mtime=$(stat -c %Y "$newest" 2>/dev/null || echo 0)
+            if [ "$mtime" -gt "$last_segment" ]; then
+                last_segment=$mtime
             fi
+        fi
+        if [ $(( $(date +%s) - last_segment )) -gt "$STALL_TIMEOUT" ]; then
+            log "no new segment for ${STALL_TIMEOUT}s, skipping the stuck source"
+            kill "$1" 2>/dev/null
+            return
         fi
     done
 }
 
-while true; do
-    # Start each run with a clean playlist so players never see segments
-    # from a previous run.
-    rm -f "$LIVE_DIR/master.m3u8" "$LIVE_DIR/stream.m3u8" "$LIVE_DIR"/stream_*.m3u8 "$LIVE_DIR"/stream_*.ts
-
-    resolve_logo
-    build_active_playlist
-
+# Build the overlay filter graph. Input 0 is the source; CLOCK_IDX and
+# NEXT_IDX (the next free input number) are set by the caller, and
+# TICKER_IDX is set here when the ticker strip is used.
+build_filter() {
     # Keep the source aspect ratio: scale to fit, then pad to the frame.
     FILTER="[0:v]scale=$WIDTH:$HEIGHT:force_original_aspect_ratio=decrease,pad=$WIDTH:$HEIGHT:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=$FPS[base]"
     CURRENT=base
-    CLOCK_IDX=""
-    if [ "$SHOW_CLOCK" = "1" ] && [ -n "$CLOCK_LOGO_FILE" ] && [ -n "$CLOCK_FONT" ]; then
-        CLOCK_IDX=1
+    if [ -n "$CLOCK_IDX" ]; then
         FILTER="$FILTER;[$CLOCK_IDX:v]scale=$CLOCK_W:-1,format=rgba[clock_logo];[$CURRENT][clock_logo]overlay=$CLOCK_X:$CLOCK_Y,drawtext=fontfile=$CLOCK_FONT:text='%I\\:%M\\:%S':expansion=strftime:fontcolor=0x222222:fontsize=$CLOCK_FONTSIZE:x=$CLOCK_X+($CLOCK_W-text_w)/2:y=$CLOCK_TIME_Y[with_clock]"
         CURRENT=with_clock
     fi
@@ -397,7 +476,7 @@ while true; do
         fi
     fi
     if [ -n "$TICKER_W" ]; then
-        if [ -n "$CLOCK_IDX" ]; then TICKER_IDX=2; else TICKER_IDX=1; fi
+        TICKER_IDX=$NEXT_IDX
         TICKER_Y=$((HEIGHT - BANNER_HEIGHT))
         # Two copies of the strip chase each other for a seamless loop;
         # the label box is drawn last so text slides under it.
@@ -418,26 +497,102 @@ while true; do
         FILTER="$FILTER;[v0_in]scale=$WIDTH:$HEIGHT[v0];[v1_in]scale=$W720:$H720[v1]"
         FILTER="$FILTER;[v2_in]scale=$W360:$H360[v2]"
     fi
+}
 
+# --- playback -----------------------------------------------------------------
+# Start with a clean playlist so players never see segments from a
+# previous container run. Between sources the playlist is appended to,
+# so segment numbering and the media sequence keep advancing and
+# players ride through the transition.
+rm -f "$LIVE_DIR/master.m3u8" "$LIVE_DIR/stream.m3u8" \
+    "$LIVE_DIR"/stream_*.m3u8 "$LIVE_DIR"/stream_*.ts /tmp/headline-changed
+resolve_logo
+build_source_list
+SOURCE_COUNT=$(count_sources)
+set -- $(schedule_position)
+INDEX=$1
+OFFSET=$2
+log "programme position: rotation entry $INDEX at ${OFFSET}s"
+QUICK_FAILURES=0
+
+while true; do
+    if [ "$SOURCE_COUNT" -eq 0 ] || [ "$INDEX" -gt "$SOURCE_COUNT" ]; then
+        log "rotation complete, checking sources again"
+        build_source_list
+        SOURCE_COUNT=$(count_sources)
+        INDEX=1
+        OFFSET=0
+        if [ "$SOURCE_COUNT" -eq 0 ]; then
+            sleep 30
+            continue
+        fi
+    fi
+
+    line=$(sed -n "${INDEX}p" "$SOURCE_LIST")
+    SRC_NUM=$(printf '%s' "$line" | cut -f1)
+    DURATION=$(printf '%s' "$line" | cut -f2)
+    HAS_AUDIO=$(printf '%s' "$line" | cut -f3)
+    SRC=$(printf '%s' "$line" | cut -f4-)
+    if [ "$DURATION" -gt 0 ]; then
+        REMAINING=$((DURATION - OFFSET))
+    else
+        REMAINING=$SOURCE_MAX_DURATION
+    fi
+    if [ "$REMAINING" -lt 5 ]; then
+        log "source $SRC_NUM already finished, removing it from the rotation"
+        INDEX=$((INDEX + 1))
+        OFFSET=0
+        continue
+    fi
+
+    # Input layout: 0 = source, then silent audio if the source has
+    # none, then the time logo, then the ticker strip.
+    NEXT_IDX=1
+    SILENT_IDX=""
+    AUDIO_MAP="0:a"
+    if [ "$HAS_AUDIO" != "1" ]; then
+        SILENT_IDX=$NEXT_IDX
+        NEXT_IDX=$((NEXT_IDX + 1))
+        AUDIO_MAP="$SILENT_IDX:a"
+    fi
+    CLOCK_IDX=""
+    if [ "$SHOW_CLOCK" = "1" ] && [ -n "$CLOCK_LOGO_FILE" ] &&
+       [ -n "$CLOCK_FONT" ]; then
+        CLOCK_IDX=$NEXT_IDX
+        NEXT_IDX=$((NEXT_IDX + 1))
+    fi
+    build_filter
+
+    log "playing source $SRC_NUM from ${OFFSET}s (${REMAINING}s left)"
     set -- -nostdin -hide_banner -loglevel info \
-        -re -f concat -safe 0 \
-        -protocol_whitelist file,http,https,tcp,tls \
-        -stream_loop -1 -i "$ACTIVE_PLAYLIST"
+        -re -rw_timeout 15000000
+    case "$SRC" in
+        http://*|https://*)
+            set -- "$@" -reconnect 1 -reconnect_streamed 1 \
+                -reconnect_delay_max 5
+            ;;
+    esac
+    set -- "$@" -ss "$OFFSET" -i "$SRC"
+    if [ -n "$SILENT_IDX" ]; then
+        set -- "$@" -f lavfi -i anullsrc=channel_layout=stereo:sample_rate=44100
+    fi
     if [ -n "$CLOCK_IDX" ]; then
         set -- "$@" -loop 1 -framerate 1 -i "$CLOCK_LOGO_FILE"
     fi
     if [ -n "$TICKER_IDX" ]; then
         set -- "$@" -loop 1 -framerate 1 -i /tmp/ticker-strip.png
     fi
-    set -- "$@" -filter_complex "$FILTER"
+    # The time cap stops a source with wrong duration metadata (or a
+    # live stream) from holding the channel past its turn.
+    set -- "$@" -filter_complex "$FILTER" -t $((REMAINING + 10))
     if [ "$ABR" = "1" ]; then
         # One encode per rendition, keyframes aligned across all of them so
         # players can switch resolution cleanly at segment boundaries.
         # Viewers join at the live edge - the playlist only holds the last
         # few segments, never the start of the programme.
         set -- "$@" \
-            -map "[v0]" -map "0:a?" -map "[v1]" -map "0:a?" \
-            -map "[v2]" -map "0:a?" \
+            -map "[v0]" -map "$AUDIO_MAP" -map "[v1]" -map "$AUDIO_MAP" \
+            -map "[v2]" -map "$AUDIO_MAP" \
             -c:v libx264 -preset ultrafast -tune zerolatency \
             -b:v:0 "$VIDEO_BITRATE" -maxrate:v:0 "$VIDEO_BITRATE" -bufsize:v:0 "$BUFSIZE" \
             -b:v:1 1500k -maxrate:v:1 1500k -bufsize:v:1 3000k \
@@ -448,14 +603,14 @@ while true; do
             -ar 44100 -ac 2 \
             -avoid_negative_ts make_zero \
             -f hls -hls_time 4 -hls_list_size 6 \
-            -hls_flags delete_segments+independent_segments \
+            -hls_flags delete_segments+independent_segments+append_list+omit_endlist \
             -hls_segment_filename "$LIVE_DIR/stream_%v_%05d.ts" \
             -master_pl_name master.m3u8 \
             -var_stream_map "v:0,a:0,name:1080p v:1,a:1,name:720p v:2,a:2,name:360p" \
             "$LIVE_DIR/stream_%v.m3u8"
     else
         set -- "$@" \
-            -map "[v_full]" -map "0:a?" \
+            -map "[v_full]" -map "$AUDIO_MAP" \
             -c:v libx264 -preset ultrafast -tune zerolatency \
             -b:v "$VIDEO_BITRATE" -maxrate "$VIDEO_BITRATE" -bufsize "$BUFSIZE" \
             -g "$GOP" -keyint_min "$GOP" -sc_threshold 0 \
@@ -463,22 +618,57 @@ while true; do
             -c:a aac -b:a "$AUDIO_BITRATE" -ar 44100 -ac 2 \
             -avoid_negative_ts make_zero \
             -f hls -hls_time 4 -hls_list_size 6 \
-            -hls_flags delete_segments+independent_segments \
+            -hls_flags delete_segments+independent_segments+append_list+omit_endlist \
             -hls_segment_filename "$LIVE_DIR/stream_%05d.ts" \
             "$LIVE_DIR/master.m3u8"
     fi
 
+    STARTED=$(date +%s)
     ffmpeg "$@" &
     FFMPEG_PID=$!
     printf '%s' "$FFMPEG_PID" > /tmp/ffmpeg.pid
     watchdog "$FFMPEG_PID" &
     WATCHDOG_PID=$!
     wait "$FFMPEG_PID"
-    kill "$WATCHDOG_PID" 2>/dev/null
     STATUS=$?
+    kill "$WATCHDOG_PID" 2>/dev/null
+    ELAPSED=$(( $(date +%s) - STARTED ))
     FFMPEG_PID=""
+    find "$LIVE_DIR" -name 'stream_*.ts' -mmin +2 -delete 2>/dev/null
 
-    log "ffmpeg exited (status $STATUS), restarting in ${RESTART_DELAY}s"
-    sleep "$RESTART_DELAY" &
-    wait $!
+    if [ -e /tmp/headline-changed ]; then
+        rm -f /tmp/headline-changed
+        OFFSET=$((OFFSET + ELAPSED))
+        log "headline updated, resuming source $SRC_NUM at ${OFFSET}s"
+        continue
+    fi
+
+    # Finished or failed, this source leaves the rotation and the
+    # next one plays. It returns when the rotation comes around again.
+    if [ "$ELAPSED" -ge $((REMAINING - 20)) ]; then
+        log "source $SRC_NUM finished, removing it from the rotation"
+        QUICK_FAILURES=0
+    else
+        log "source $SRC_NUM stopped after ${ELAPSED}s (status $STATUS), removing it from the rotation"
+        if [ "$ELAPSED" -lt 10 ]; then
+            QUICK_FAILURES=$((QUICK_FAILURES + 1))
+        else
+            QUICK_FAILURES=0
+        fi
+    fi
+    INDEX=$((INDEX + 1))
+    OFFSET=0
+
+    if [ "$QUICK_FAILURES" -ge 5 ]; then
+        log "several sources failed in a row, waiting and re-checking"
+        sleep "$RESTART_DELAY"
+        sleep 30
+        build_source_list
+        SOURCE_COUNT=$(count_sources)
+        set -- $(schedule_position)
+        INDEX=$1
+        OFFSET=$2
+        QUICK_FAILURES=0
+    fi
+    sleep 1
 done
